@@ -22,10 +22,6 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 
 /// 依序执行的建表脚本。`PRAGMA user_version` 记着已经跑到第几个，
 /// 以后要改表就在后面**加一个新的**，不要改已经发出去的旧脚本。
-///
-/// M0 只有最小的几张表；作者 / 标签 / 四语言名称 / 时间标记等在 M1 之后加。
-/// 现在用 `library_dir`（加进来的文件夹）代替交接说明里的 `volume`（整块硬盘），
-/// 认硬盘序号、搬家后重新关联是 M1 的工作。
 const MIGRATIONS: &[&str] = &[
     // 1：M0 骨架
     r#"
@@ -75,6 +71,201 @@ const MIGRATIONS: &[&str] = &[
         key        TEXT PRIMARY KEY,
         value_json TEXT NOT NULL
     );
+    "#,
+    // 2：M1 完整的数据模型（交接说明第 5 节）。
+    // M0 的数据只是测试用的，所以直接删掉旧表重建；缩略图按指纹命名，重新扫描时会直接沿用。
+    r#"
+    DROP TABLE IF EXISTS item_video;
+    DROP TABLE IF EXISTS item_manga;
+    DROP TABLE IF EXISTS item;
+    DROP TABLE IF EXISTS library_dir;
+
+    -- 一块硬盘或一个 NAS 共享。key 认的是硬盘本身（见 volume.rs），不是盘符：
+    -- 同一块 HDD 今天是 E:、明天变成 F:，还是同一个 volume
+    CREATE TABLE volume (
+        id              INTEGER PRIMARY KEY,
+        key             TEXT NOT NULL UNIQUE,   -- serial:NTFS-1A2B3C4D 或 unc:\\nas\share\
+        label           TEXT NOT NULL,          -- 显示用的名字（HDD-01）
+        last_mount_path TEXT NOT NULL,          -- 上次接上时的根目录，例如 E:\
+        last_seen_at    INTEGER NOT NULL
+    );
+
+    -- 加进媒体库的文件夹（扫描的单位）
+    CREATE TABLE library_dir (
+        id           INTEGER PRIMARY KEY,
+        volume_id    INTEGER NOT NULL REFERENCES volume(id) ON DELETE CASCADE,
+        rel_path     TEXT NOT NULL,             -- 相对硬盘根目录，用 / 分隔；空字符串 = 整个硬盘
+        kind         TEXT NOT NULL CHECK (kind IN ('manga', 'video')),
+        added_at     INTEGER NOT NULL,
+        last_scan_at INTEGER,
+        UNIQUE (volume_id, rel_path)
+    );
+
+    -- 一本漫画或一个视频。身份是 fingerprint，不是路径：搬家后改 volume_id / rel_path，id 不变，
+    -- 标签、进度、收藏全都跟着走
+    CREATE TABLE item (
+        id             INTEGER PRIMARY KEY,
+        kind           TEXT NOT NULL CHECK (kind IN ('manga', 'video')),
+        fingerprint    TEXT NOT NULL,
+        volume_id      INTEGER NOT NULL REFERENCES volume(id),
+        rel_path       TEXT NOT NULL,           -- 相对硬盘根目录，用 / 分隔
+        name           TEXT NOT NULL,           -- 文件名（不含扩展名）或文件夹名；没有标题时拿来显示
+        format         TEXT NOT NULL,           -- folder / zip / cbz / mp4 / mkv …
+        size           INTEGER NOT NULL,
+        mtime          INTEGER NOT NULL,        -- 修改时间（秒）；和 size 一起判断「有没有变」
+        has_thumb      INTEGER NOT NULL DEFAULT 0,
+        added_at       INTEGER NOT NULL,
+        last_opened_at INTEGER,
+        open_count     INTEGER NOT NULL DEFAULT 0,
+        rating         INTEGER CHECK (rating BETWEEN 1 AND 5),
+        missing_since  INTEGER,                 -- 扫描时找不到文件的时间；找回来就清空。不删记录，标签不丢
+        UNIQUE (volume_id, rel_path)
+    );
+    CREATE INDEX item_kind_added ON item(kind, added_at DESC);
+    CREATE INDEX item_fingerprint ON item(fingerprint);
+
+    CREATE TABLE item_manga (
+        item_id    INTEGER PRIMARY KEY REFERENCES item(id) ON DELETE CASCADE,
+        page_count INTEGER NOT NULL,
+        read_page  INTEGER NOT NULL DEFAULT 0,
+        direction  TEXT NOT NULL DEFAULT 'rtl' CHECK (direction IN ('rtl', 'ltr'))
+    );
+
+    CREATE TABLE item_video (
+        item_id         INTEGER PRIMARY KEY REFERENCES item(id) ON DELETE CASCADE,
+        duration_s      REAL,
+        width           INTEGER,
+        height          INTEGER,
+        codec           TEXT,
+        playable_inline INTEGER NOT NULL DEFAULT 1,
+        watched_s       REAL NOT NULL DEFAULT 0
+    );
+
+    -- 作品标题，四种语言各一条。ja-Latn = 罗马字
+    CREATE TABLE item_title (
+        id         INTEGER PRIMARY KEY,
+        item_id    INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        lang       TEXT NOT NULL CHECK (lang IN ('zh', 'ja', 'en', 'ja-Latn')),
+        value      TEXT NOT NULL,
+        value_norm TEXT NOT NULL,               -- 统一写法后的搜索键（M4 的规则）
+        is_auto    INTEGER NOT NULL DEFAULT 0,  -- 1 = 自动生成（罗马字）；用户改过就是 0，重新生成时不覆盖
+        UNIQUE (item_id, lang)
+    );
+
+    -- 作者、系列、角色、标签、演员、语言、分类、来源网站
+    CREATE TABLE entity (
+        id   INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('author', 'series', 'character', 'tag', 'actor', 'language', 'category', 'site'))
+    );
+    CREATE INDEX entity_kind ON entity(kind);
+
+    -- 实体的名称：四种语言 + 任意个别名（is_alias = 1 时 lang 可以是空的）
+    CREATE TABLE entity_name (
+        id         INTEGER PRIMARY KEY,
+        entity_id  INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+        lang       TEXT CHECK (lang IN ('zh', 'ja', 'en', 'ja-Latn')),
+        value      TEXT NOT NULL,
+        value_norm TEXT NOT NULL,
+        is_auto    INTEGER NOT NULL DEFAULT 0,
+        is_alias   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX entity_name_entity ON entity_name(entity_id);
+    CREATE INDEX entity_name_norm ON entity_name(value_norm);
+
+    CREATE TABLE item_entity (
+        item_id   INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        entity_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+        PRIMARY KEY (item_id, entity_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX item_entity_entity ON item_entity(entity_id);
+
+    -- 来源与编号：nhentai #123456、视频番号 ABC-123 …（网站本身是 kind = site 的实体）
+    CREATE TABLE source (
+        id             INTEGER PRIMARY KEY,
+        item_id        INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        site_entity_id INTEGER REFERENCES entity(id),
+        external_id    TEXT NOT NULL,
+        url            TEXT,
+        downloaded_at  INTEGER
+    );
+    CREATE INDEX source_item ON source(item_id);
+    CREATE INDEX source_site_id ON source(site_entity_id, external_id);  -- 同网站同编号 = 可能重复
+
+    -- 视频时间标记：end_s 为空 = 单点，有值 = 片段
+    CREATE TABLE marker (
+        id         INTEGER PRIMARY KEY,
+        item_id    INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        start_s    REAL NOT NULL,
+        end_s      REAL,
+        label      TEXT NOT NULL DEFAULT '',
+        thumb_path TEXT,
+        created_at INTEGER NOT NULL,
+        CHECK (end_s IS NULL OR end_s > start_s)
+    );
+    CREATE INDEX marker_item ON marker(item_id, start_s);
+
+    -- 收藏夹（漫画和视频分开）
+    CREATE TABLE collection (
+        id         INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL CHECK (kind IN ('manga', 'video')),
+        name       TEXT NOT NULL,
+        position   INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE collection_item (
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        item_id       INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        position      INTEGER NOT NULL,
+        added_at      INTEGER NOT NULL,
+        PRIMARY KEY (collection_id, item_id)
+    ) WITHOUT ROWID;
+
+    -- 智能收藏夹：存的是筛选条件，不是作品列表
+    CREATE TABLE smart_collection (
+        id         INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL CHECK (kind IN ('manga', 'video')),
+        name       TEXT NOT NULL,
+        query_json TEXT NOT NULL,
+        position   INTEGER NOT NULL
+    );
+
+    -- 用户标成「不是重复」的一对（小的 id 放前面，同一对只存一次）
+    CREATE TABLE dup_dismissed (
+        item_a INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        item_b INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+        PRIMARY KEY (item_a, item_b),
+        CHECK (item_a < item_b)
+    ) WITHOUT ROWID;
+
+    -- 名称全文搜索：作品标题和实体名称放在同一张 FTS5 表里。
+    -- trigram 分词 = 任意连续 3 个字都能搜到，中文日文不用另外分词。
+    -- rowid 规则：作品标题用 item_title.id，实体名称用 -entity_name.id（负数），两边不会撞号
+    CREATE VIRTUAL TABLE name_fts USING fts5(
+        owner_kind UNINDEXED,   -- 'item' 或 'entity'
+        owner_id UNINDEXED,     -- item.id 或 entity.id
+        value_norm,
+        tokenize = 'trigram'
+    );
+
+    CREATE TRIGGER item_title_ai AFTER INSERT ON item_title BEGIN
+        INSERT INTO name_fts (rowid, owner_kind, owner_id, value_norm) VALUES (new.id, 'item', new.item_id, new.value_norm);
+    END;
+    CREATE TRIGGER item_title_au AFTER UPDATE ON item_title BEGIN
+        UPDATE name_fts SET owner_id = new.item_id, value_norm = new.value_norm WHERE rowid = old.id;
+    END;
+    CREATE TRIGGER item_title_ad AFTER DELETE ON item_title BEGIN
+        DELETE FROM name_fts WHERE rowid = old.id;
+    END;
+
+    CREATE TRIGGER entity_name_ai AFTER INSERT ON entity_name BEGIN
+        INSERT INTO name_fts (rowid, owner_kind, owner_id, value_norm) VALUES (-new.id, 'entity', new.entity_id, new.value_norm);
+    END;
+    CREATE TRIGGER entity_name_au AFTER UPDATE ON entity_name BEGIN
+        UPDATE name_fts SET owner_id = new.entity_id, value_norm = new.value_norm WHERE rowid = -old.id;
+    END;
+    CREATE TRIGGER entity_name_ad AFTER DELETE ON entity_name BEGIN
+        DELETE FROM name_fts WHERE rowid = -old.id;
+    END;
     "#,
 ];
 

@@ -12,10 +12,17 @@ export type SortKey = "added" | "opened" | "title";
 
 export interface LibraryDir {
   id: number;
+  /** 现在的完整路径（硬盘没接上时是上次的路径） */
   path: string;
   kind: Kind;
+  volumeId: number;
+  /** 硬盘的名字（卷标，例如 HDD-01） */
+  volumeLabel: string;
+  /** 硬盘现在有没有接上 */
   online: boolean;
   itemCount: number;
+  /** 上次扫描时找不到文件的作品数 */
+  missingCount: number;
   lastScanAt: number | null;
   scanning: boolean;
 }
@@ -27,8 +34,11 @@ export interface ItemSummary {
   /** folder / zip / cbz / mp4 / mkv … */
   format: string;
   hasThumb: boolean;
-  /** 所在的硬盘现在有没有接上 */
+  /** 硬盘接着、文件也在 → 能打开 */
   online: boolean;
+  /** 扫描时找不到文件（搬走或删掉了）；记录和标签还在 */
+  missing: boolean;
+  volumeLabel: string;
   pageCount: number | null;
   readPage: number | null;
   durationS: number | null;
@@ -52,8 +62,16 @@ export interface ScanProgress {
   done: number;
   total: number;
   current: string;
+  /** 新作品 */
   added: number;
+  /** 同路径、内容变了 */
   updated: number;
+  /** 只是搬过位置 / 改过名（认回原来那一条） */
+  moved: number;
+  /** 和库里另一个作品指纹一样 */
+  duplicates: number;
+  /** 这次没扫到、标成「不见了」 */
+  missing: number;
   skipped: number;
   failed: number;
   message: string | null;

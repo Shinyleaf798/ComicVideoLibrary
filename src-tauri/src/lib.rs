@@ -5,6 +5,8 @@
 //! - `protocol`    `media://` 协议：缩略图、漫画页面、视频（支持 Range）
 //! - `scan`        扫描目录（线程池 + channel）
 //! - `db`          SQLite 连接和建表
+//! - `volume`      认硬盘（卷序号 / NAS 共享），不靠盘符
+//! - `library`     硬盘和媒体库目录的数据库操作、哪些硬盘接着
 //! - `fingerprint` 文件 / 文件夹指纹
 //! - `pages`       漫画页面（文件夹或压缩包）
 //! - `media`       ffprobe / ffmpeg、缩略图
@@ -20,11 +22,13 @@ mod protocol;
 pub mod db;
 pub mod error;
 pub mod fingerprint;
+pub mod library;
 pub mod media;
 pub mod pages;
 pub mod scan;
 pub mod state;
 pub mod tools;
+pub mod volume;
 
 use state::{AppPaths, AppState};
 
@@ -58,6 +62,7 @@ pub fn run() {
             commands::open_external,
         ])
         .setup(|app| {
+            volume::quiet_errors();
             let state = AppState::open(AppPaths::resolve())?;
             eprintln!("[mylibrary] 资料目录：{}", state.paths.data_dir.display());
             eprintln!("[mylibrary] 外部程序：{:?}", state.tools);

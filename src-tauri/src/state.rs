@@ -1,4 +1,4 @@
-//! 软件的共用状态：资料目录在哪、外部程序在哪、现在有没有在扫描。
+//! 软件的共用状态：资料目录在哪、外部程序在哪、哪些硬盘接着、现在有没有在扫描。
 //! 指令通过 `State<AppState>` 拿到它，不用全局变量。
 
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::Connection;
 
 use crate::db;
+use crate::library::{self, Mounts};
 use crate::error::AppResult;
 use crate::tools::Tools;
 
@@ -47,6 +48,13 @@ pub struct AppState {
     pub paths: AppPaths,
     pub tools: Tools,
     scan: Mutex<Option<ScanJob>>,
+    /// 上次看到的「接着的硬盘」。界面每 10 秒问一次 list_library_dirs 时更新
+    mounts: Mutex<Mounts>,
+}
+
+/// 锁住时如果另一个线程拿着锁 panic 了，锁会被标成「中毒」；里面的资料照样能用，不让软件卡死
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl AppState {
@@ -54,7 +62,8 @@ impl AppState {
         std::fs::create_dir_all(&paths.thumbs_dir)?;
         let mut conn = db::open(&paths.db_file)?;
         db::migrate(&mut conn)?;
-        Ok(Self { paths, tools: Tools::find(), scan: Mutex::new(None) })
+        let mounts = library::refresh_mounts(&conn)?;
+        Ok(Self { paths, tools: Tools::find(), scan: Mutex::new(None), mounts: Mutex::new(mounts) })
     }
 
     /// 开一个新的数据库连接（为什么每次开新的，见 db.rs 开头）
@@ -63,7 +72,19 @@ impl AppState {
     }
 
     pub fn scan_slot(&self) -> MutexGuard<'_, Option<ScanJob>> {
-        // 别的线程拿着锁时 panic，锁会被标成「中毒」；里面只是一个 Option，照样能用
-        self.scan.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.scan)
+    }
+
+    /// 重新看一次哪些硬盘接着（要问 Windows，几毫秒；NAS 断线时可能要几秒，所以只在背景线程调用）
+    pub fn refresh_mounts(&self) -> AppResult<Mounts> {
+        // 先在锁外面查完，再换进去：查的时候不挡住别人读旧的
+        let mounts = library::refresh_mounts(&self.conn()?)?;
+        *lock(&self.mounts) = mounts.clone();
+        Ok(mounts)
+    }
+
+    /// 上次看到的「接着的硬盘」（不重新问 Windows，很快）
+    pub fn mounts(&self) -> Mounts {
+        lock(&self.mounts).clone()
     }
 }

@@ -50,7 +50,7 @@ export default function VideoPage(props: { id: number; onBack: () => void }): Re
 
       {!item.online ? (
         <div className="flex aspect-video items-center justify-center rounded-lg bg-black text-marker">
-          文件不在线：请接上存放这个视频的硬盘
+          {item.missing ? "上次扫描时找不到这个文件（搬走或删掉了）" : `请接上「${item.volumeLabel}」`}
         </div>
       ) : (
         <video

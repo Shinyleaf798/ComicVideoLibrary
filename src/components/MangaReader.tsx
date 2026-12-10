@@ -54,7 +54,7 @@ export default function MangaReader(props: { id: number; onClose: () => void }):
 
       <div className="relative min-h-0 flex-1">
         {error || (item && !item.online) ? (
-          <p className="p-10 text-center text-marker">{error ?? "文件不在线：请接上存放这部漫画的硬盘"}</p>
+          <p className="p-10 text-center text-marker">{error ?? (item?.missing ? "上次扫描时找不到这个文件（搬走或删掉了）" : `请接上「${item?.volumeLabel}」`)}</p>
         ) : (
           item && <img key={page} src={media.page(item.id, page)} alt={`第 ${page} 页`} className="size-full object-contain" />
         )}

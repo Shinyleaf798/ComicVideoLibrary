@@ -7,7 +7,20 @@ export default function ScanBanner(props: { progress: ScanProgress; onDismiss: (
   const running = p.phase === "discover" || p.phase === "process";
   const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
 
-  const summary = `新增 ${p.added} · 更新 ${p.updated} · 没变跳过 ${p.skipped}${p.failed ? ` · 失败 ${p.failed}` : ""}`;
+  // 只列出不是 0 的项目（「新增」和「没变」一定列）
+  const parts: [string, number, boolean][] = [
+    ["新增", p.added, true],
+    ["搬过位置", p.moved, false],
+    ["内容变了", p.updated, false],
+    ["可能重复", p.duplicates, false],
+    ["找不到了", p.missing, false],
+    ["没变", p.skipped, true],
+    ["失败", p.failed, false],
+  ];
+  const summary = parts
+    .filter(([, n, always]) => always || n > 0)
+    .map(([label, n]) => `${label} ${n}`)
+    .join(" · ");
   const title = {
     discover: "正在找文件…",
     process: `正在处理 ${p.done} / ${p.total}`,

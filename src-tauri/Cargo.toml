@@ -32,6 +32,18 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 percent-encoding = "2"
 thiserror = "2"
 
+[target.'cfg(windows)'.dependencies]
+# 认硬盘：卷序号（GetVolumeInformationW）、网络磁盘对应的共享（WNetGetConnectionW）
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_WNet",
+    "Win32_System_Diagnostics_Debug",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
 [profile.release]
 opt-level = "s"
 lto = true

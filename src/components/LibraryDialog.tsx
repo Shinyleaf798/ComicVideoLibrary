@@ -107,14 +107,17 @@ export default function LibraryDialog(props: {
                       {dir.path}
                     </div>
                     <div className="text-xs text-ink-dim">
-                      {dir.kind === "manga" ? "漫画" : "视频"} · {dir.itemCount} 部 · 上次扫描 {formatDate(dir.lastScanAt)}
+                      {dir.volumeLabel}
+                      {dir.online ? "" : "（离线）"} · {dir.kind === "manga" ? "漫画" : "视频"} · {dir.itemCount} 部
+                      {dir.missingCount > 0 && <span className="text-marker"> · {dir.missingCount} 部找不到文件</span>} · 上次扫描{" "}
+                      {formatDate(dir.lastScanAt)}
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={scanning || !dir.online}
                     onClick={() => void run(() => api.rescanLibraryDir(dir.id))}
-                    title={dir.online ? "重新扫描（只处理新加的和变动过的）" : "硬盘没接上"}
+                    title={dir.online ? "重新扫描（只处理新加的和变动过的）" : `请接上「${dir.volumeLabel}」`}
                     className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs enabled:hover:bg-control disabled:opacity-40"
                   >
                     <RefreshCw className={`size-3.5 ${dir.scanning ? "animate-spin" : ""}`} aria-hidden="true" />

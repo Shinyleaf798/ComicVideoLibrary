@@ -7,10 +7,20 @@ function formatBadge(format: string): string {
   return format === "folder" ? "图" : format.toUpperCase();
 }
 
-/** 离线的作品：封面照样显示（缩略图在本机），只是暗一点、加个标记 */
-function OfflineBadge(): React.JSX.Element {
+/**
+ * 打不开的作品：封面照样显示（缩略图在本机），只是暗一点、加个标记。
+ * - 离线：硬盘没接上（接上就好）
+ * - 找不到文件：硬盘接着，但上次扫描时文件不在原位
+ */
+function OfflineBadge(props: { item: ItemSummary }): React.JSX.Element {
+  const { item } = props;
+  const [text, tip] = item.missing
+    ? ["找不到文件", "上次扫描时文件不在原位。搬到别处的话，扫描新位置就会认回来，标签不会丢"]
+    : ["离线", `请接上「${item.volumeLabel}」`];
   return (
-    <span className="absolute bottom-2 left-2 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-marker">离线</span>
+    <span title={tip} className="absolute bottom-2 left-2 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-marker">
+      {text}
+    </span>
   );
 }
 
@@ -42,7 +52,7 @@ export function MangaCard(props: { item: ItemSummary; onOpen: () => void }): Rea
       {item.pageCount != null && (
         <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">{item.pageCount}P</span>
       )}
-      {!item.online && <OfflineBadge />}
+      {!item.online && <OfflineBadge item={item} />}
       <div className="absolute inset-x-0 bottom-0 bg-linear-to-b from-transparent to-black/90 px-2.5 pt-8 pb-2.5">
         <div className="line-clamp-2 text-[13px] leading-snug">{item.title}</div>
       </div>
@@ -77,7 +87,7 @@ export function VideoCard(props: { item: ItemSummary; onOpen: () => void }): Rea
         <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] tabular-nums">
           {formatDuration(item.durationS)}
         </span>
-        {!item.online && <OfflineBadge />}
+        {!item.online && <OfflineBadge item={item} />}
       </span>
       <span className="line-clamp-2 text-[13px] leading-snug group-hover:text-accent-hover">{item.title}</span>
     </button>

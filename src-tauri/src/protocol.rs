@@ -27,6 +27,7 @@ use crate::error::{msg, AppResult};
 use crate::media;
 use crate::pages::MangaSource;
 use crate::state::AppState;
+use crate::volume;
 
 /// 每次 Range 回应最多给多少字节。太小会请求太多次，太大拖进度条时要等比较久
 const RANGE_CHUNK: u64 = 4 * 1024 * 1024;
@@ -82,21 +83,23 @@ fn parse_id(id: &str) -> AppResult<i64> {
     id.parse().map_err(|_| msg("id 不是数字"))
 }
 
-/// 从数据库查作品放在哪里：(格式, 完整路径, 指纹)
-fn locate(state: &AppState, id: i64) -> AppResult<(String, PathBuf, String)> {
+/// 作品现在的完整路径：(格式, 路径, 指纹)。
+/// 硬盘没接上、或扫描时发现文件不见了，回传一句说明（会显示在界面上）
+pub fn item_path(state: &AppState, id: i64) -> AppResult<(String, PathBuf, String)> {
     let conn = state.conn()?;
-    let (format, rel, fingerprint, dir): (String, String, String, String) = conn
+    let (format, volume_id, rel, fingerprint, label, missing): (String, i64, String, String, String, bool) = conn
         .query_row(
-            "SELECT i.format, i.rel_path, i.fingerprint, d.path
-             FROM item i JOIN library_dir d ON d.id = i.dir_id WHERE i.id = ?1",
+            "SELECT i.format, i.volume_id, i.rel_path, i.fingerprint, v.label, i.missing_since IS NOT NULL
+             FROM item i JOIN volume v ON v.id = i.volume_id WHERE i.id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .map_err(|_| msg("找不到这个作品"))?;
-    let mut path = PathBuf::from(dir);
-    // rel 用 / 分隔，一段一段接上去（rel 是空字符串 = 目录本身就是那部漫画）
-    path.extend(rel.split('/').filter(|s| !s.is_empty()));
-    Ok((format, path, fingerprint))
+    if missing {
+        return Err(msg(format!("上次扫描时在「{label}」上找不到这个文件（搬走或删掉了），重新扫描它所在的目录就会认回来")));
+    }
+    let root = state.mounts().get(&volume_id).cloned().ok_or_else(|| msg(format!("请接上「{label}」")))?;
+    Ok((format, volume::join(&root, &rel), fingerprint))
 }
 
 fn thumb(state: &AppState, id: &str) -> AppResult<Resp> {
@@ -110,7 +113,7 @@ fn thumb(state: &AppState, id: &str) -> AppResult<Resp> {
 }
 
 fn page(state: &AppState, id: &str, n: &str) -> AppResult<Resp> {
-    let (format, path, _) = locate(state, parse_id(id)?)?;
+    let (format, path, _) = item_path(state, parse_id(id)?)?;
     let n: usize = n.parse().map_err(|_| msg("页码不是数字"))?;
     if n == 0 {
         return Err(msg("页码从 1 开始"));
@@ -150,8 +153,8 @@ fn parse_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
 }
 
 fn video(state: &AppState, id: &str, range: Option<&str>) -> AppResult<Resp> {
-    let (format, path, _) = locate(state, parse_id(id)?)?;
-    let mut file = File::open(&path).map_err(|_| msg("文件不在线：硬盘没接上，或者文件被搬走了"))?;
+    let (format, path, _) = item_path(state, parse_id(id)?)?;
+    let mut file = File::open(&path).map_err(|_| msg("打不开文件：可能刚被搬走，重新扫描一次"))?;
     let len = file.metadata()?.len();
     let Some((start, end)) = parse_range(range, len) else {
         // 416：要的范围超出文件

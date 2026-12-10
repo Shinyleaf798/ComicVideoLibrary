@@ -12,7 +12,9 @@ export default function TopBar(props: {
   onOpenLibrary: () => void;
 }): React.JSX.Element {
   const { kind, onKind, dirs, onOpenLibrary } = props;
-  const offline = dirs.filter((d) => !d.online);
+  // 同一块硬盘上可能有好几个目录：按硬盘合并
+  const volumes = [...new Map(dirs.map((d) => [d.volumeId, d])).values()];
+  const offline = volumes.filter((v) => !v.online);
 
   const tab = (value: Kind, label: string): React.JSX.Element => (
     <button
@@ -55,18 +57,24 @@ export default function TopBar(props: {
         {later("统计", "M7")}
         {later("设置", "M7")}
       </nav>
+      {/* 硬盘状态只是显示（鼠标停留看每个目录），不能点 */}
       {dirs.length > 0 && (
-        <button
-          type="button"
-          onClick={onOpenLibrary}
-          title={dirs.map((d) => `${d.online ? "在线" : "离线"}  ${d.path}`).join("\n")}
-          className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-xs ${
+        <div
+          role="status"
+          title={dirs.map((d) => `${d.online ? "在线" : "离线"}  ${d.volumeLabel}  ${d.path}`).join("\n")}
+          className={`flex cursor-default items-center gap-2 rounded-full px-3 py-1.5 text-xs ${
             offline.length > 0 ? "bg-[#2a2314] text-marker" : "bg-[#16261b] text-online"
           }`}
         >
           <span className={`size-2 rounded-full ${offline.length > 0 ? "bg-marker" : "bg-online"}`} />
-          {offline.length > 0 ? `${offline.length} 个目录离线 · 仍可浏览` : `${dirs.length} 个目录在线`}
-        </button>
+          {offline.length === 1
+            ? `${offline[0]?.volumeLabel} 离线 · 仍可浏览`
+            : offline.length > 1
+              ? `${offline.length} 块硬盘离线 · 仍可浏览`
+              : volumes.length === 1
+                ? `${volumes[0]?.volumeLabel} 在线`
+                : `${volumes.length} 块硬盘在线`}
+        </div>
       )}
       <button
         type="button"
