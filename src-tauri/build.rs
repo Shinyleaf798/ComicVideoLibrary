@@ -32,6 +32,20 @@ const COMMANDS: &[&str] = &[
     "add_marker",
     "update_marker",
     "delete_marker",
+    // ---- M4：名称、标签、搜索 ----
+    "list_entities",
+    "item_entities",
+    "suggest_entities",
+    "create_entity",
+    "save_entity_names",
+    "link_entity",
+    "merge_entities",
+    "delete_entity",
+    "item_titles",
+    "save_item_titles",
+    "regen_romaji",
+    "search",
+    "import_folder_tags",
 ];
 
 fn main() {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-entity-names"
+description = "Enables the save_entity_names command without any pre-configured scope."
+commands.allow = ["save_entity_names"]
+
+[[permission]]
+identifier = "deny-save-entity-names"
+description = "Denies the save_entity_names command without any pre-configured scope."
+commands.deny = ["save_entity_names"]

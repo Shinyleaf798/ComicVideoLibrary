@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, FolderOpen, Star } from "lucide-react";
 import { api, errorText, media, type ItemDetail } from "../api";
 import { formatDate, formatSize } from "../format";
+import ItemNames from "./ItemNames";
 
 /** 「全部页面」一开始先显示几页；页数多的漫画点「显示全部」才全部列出 */
 const FIRST_PAGES = 40;
@@ -19,8 +20,12 @@ export default function MangaDetail(props: {
   /** 面包屑的「漫画」：回漫画首页 */
   onHome: () => void;
   onRead: (page: number) => void;
+  /** 点标签 = 搜这个标签 */
+  onSearch: (query: string) => void;
 }): React.JSX.Element {
-  const { id, reloadKey, onBack, onHome, onRead } = props;
+  const { id, reloadKey, onBack, onHome, onRead, onSearch } = props;
+  /** 标题改了：重新查一次作品（大标题跟着变） */
+  const [titleVersion, setTitleVersion] = useState(0);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -28,7 +33,7 @@ export default function MangaDetail(props: {
   // reloadKey：从阅读器回来时重新查，阅读进度才会更新
   useEffect(() => {
     api.getItem(id).then(setItem, (e: unknown) => setError(errorText(e)));
-  }, [id, reloadKey]);
+  }, [id, reloadKey, titleVersion]);
 
   if (!item) {
     return <main className="mx-auto max-w-[1200px] px-10 py-7 text-ink-dim">{error ?? "载入中…"}</main>;
@@ -110,9 +115,7 @@ export default function MangaDetail(props: {
             </div>
           </div>
 
-          <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[13px] text-ink-dim">
-            作者 / 系列 / 角色 / 标签 / 语言：M4（名称与标签）做好后在这里显示和编辑。
-          </div>
+          <ItemNames itemId={item.id} kind="manga" onSearch={onSearch} onTitlesChanged={() => setTitleVersion((v) => v + 1)} />
 
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 rounded-lg border border-control bg-panel px-4 py-3.5 text-[13px]">
             {info.map(([label, value]) => (
@@ -156,7 +159,6 @@ export default function MangaDetail(props: {
             {[
               ["按编号抓取资料", "M6"],
               ["＋ 加入收藏夹", "M5"],
-              ["编辑标签和名称", "M4"],
             ].map(([label, milestone]) => (
               <button
                 key={label}

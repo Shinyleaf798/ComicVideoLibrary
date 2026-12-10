@@ -14,9 +14,11 @@ export default function Segmented<T extends string | number>(props: {
   size?: "sm" | "md";
   /** 给读屏软件的名称 */
   label?: string;
+  /** 填满整行，每个选项平分宽度（例如标签页的「漫画 / 视频」） */
+  fill?: boolean;
   className?: string;
 }): React.JSX.Element {
-  const { options, value, onChange, size = "md", label, className = "" } = props;
+  const { options, value, onChange, size = "md", label, fill = false, className = "" } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef(new Map<T, HTMLButtonElement>());
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
@@ -50,7 +52,7 @@ export default function Segmented<T extends string | number>(props: {
       ref={containerRef}
       role="group"
       aria-label={label}
-      className={`relative flex gap-0.5 rounded-lg bg-control p-[3px] ${className}`}
+      className={`relative flex gap-0.5 rounded-lg bg-control p-[3px] ${fill ? "w-full" : ""} ${className}`}
     >
       {pill && (
         <span
@@ -71,7 +73,7 @@ export default function Segmented<T extends string | number>(props: {
           type="button"
           onClick={() => onChange(v)}
           aria-pressed={value === v}
-          className={`relative rounded-md whitespace-nowrap transition-colors duration-200 ${pad} ${
+          className={`relative rounded-md whitespace-nowrap transition-colors duration-200 ${pad} ${fill ? "flex-1 text-center" : ""} ${
             value === v ? "text-ink" : "text-ink-dim hover:text-ink"
           }`}
         >

@@ -75,6 +75,8 @@ impl AppState {
         std::fs::create_dir_all(&paths.thumbs_dir)?;
         let mut conn = db::open(&paths.db_file)?;
         db::migrate(&mut conn)?;
+        crate::catalog::backfill_name_norm(&conn)?;
+        crate::catalog::split_mixed_scopes(&conn)?;
         let mounts = library::refresh_mounts(&conn)?;
         Ok(Self {
             paths,

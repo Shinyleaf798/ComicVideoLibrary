@@ -29,6 +29,19 @@
     "allow-list-markers",
     "allow-add-marker",
     "allow-update-marker",
-    "allow-delete-marker"
+    "allow-delete-marker",
+    "allow-list-entities",
+    "allow-item-entities",
+    "allow-suggest-entities",
+    "allow-create-entity",
+    "allow-save-entity-names",
+    "allow-link-entity",
+    "allow-merge-entities",
+    "allow-delete-entity",
+    "allow-item-titles",
+    "allow-save-item-titles",
+    "allow-regen-romaji",
+    "allow-search",
+    "allow-import-folder-tags"
   ]
 }

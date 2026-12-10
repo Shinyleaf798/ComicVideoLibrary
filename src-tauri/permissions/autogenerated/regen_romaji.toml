@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-regen-romaji"
+description = "Enables the regen_romaji command without any pre-configured scope."
+commands.allow = ["regen_romaji"]
+
+[[permission]]
+identifier = "deny-regen-romaji"
+description = "Denies the regen_romaji command without any pre-configured scope."
+commands.deny = ["regen_romaji"]

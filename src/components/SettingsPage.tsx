@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Keyboard, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Keyboard, Plus, RefreshCw, RotateCcw, Tags, X } from "lucide-react";
 import { api, errorText, type AppInfo, type LibraryDir } from "../api";
 import { formatDate } from "../format";
 import {
@@ -14,14 +14,15 @@ import {
   type ActionId,
   type KeyMap,
 } from "../keys";
+import { LANG_LABEL, useNameOrder } from "../names";
 import { useSetting } from "../settings";
 import Segmented from "./Segmented";
 import { DEFAULT_HOME, type HomePrefs } from "./HomeSections";
 import { DIRS, FITS, HIDE_DELAYS, MODES, hideDelayLabel, useReaderPrefs, type ClickZones } from "./MangaReader";
 
 /**
- * 设置页（设计稿 Settings.dc.html）。现在有：媒体库文件夹、显示、阅读器、快捷键、程序信息。
- * 名称显示顺序（M4）、资料抓取（M6）、备份与导出 / 缓存（M7）之后加。
+ * 设置页（设计稿 Settings.dc.html）。现在有：媒体库文件夹（含从文件夹名生成标签）、显示（含名称显示顺序）、
+ * 阅读器、快捷键、程序信息。资料抓取（M6）、备份与导出 / 缓存（M7）之后加。
  * 每一项改了马上生效、马上存，没有「保存」按钮。
  */
 export default function SettingsPage(props: {
@@ -91,6 +92,24 @@ function Toggle(props: { checked: boolean; onChange: (checked: boolean) => void;
 function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir: () => void }): React.JSX.Element {
   const { dirs, scanning, onAddDir } = props;
   const [error, setError] = useState<string | null>(null);
+  const [tagResult, setTagResult] = useState<string | null>(null);
+  const [tagging, setTagging] = useState<number | null>(null);
+
+  const importTags = async (dir: LibraryDir): Promise<void> => {
+    setTagging(dir.id);
+    setError(null);
+    try {
+      const r = await api.importFolderTags(dir.id);
+      setTagResult(
+        `${dir.path}：看了 ${r.items} 部，新建 ${r.entitiesCreated} 个作者 / 系列 / 标签，` +
+          `加上 ${r.linksAdded} 个标签，记下 ${r.sourcesAdded} 个 nhentai 编号`,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setTagging(null);
+    }
+  };
   return (
     <Section
       title="媒体库文件夹"
@@ -120,6 +139,18 @@ function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir
               {!dir.online && <span className="text-marker"> · 离线，可以照常浏览，打开文件时才需要连接</span>}
             </div>
           </div>
+          {dir.kind === "manga" && (
+            <button
+              type="button"
+              disabled={tagging != null}
+              onClick={() => void importTags(dir)}
+              title="按旧的分类文件夹（作者系列 / 动漫系列 / 标签系列）加上作者、系列、角色、标签，作品名开头的编号记成 nhentai 编号。只读路径，不动文件；可以重复按"
+              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs enabled:hover:bg-control disabled:opacity-40"
+            >
+              <Tags className="size-3.5" aria-hidden="true" />
+              {tagging === dir.id ? "生成中…" : "从文件夹名生成标签"}
+            </button>
+          )}
           <button
             type="button"
             disabled={scanning || !dir.online}
@@ -131,6 +162,7 @@ function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir
           </button>
         </div>
       ))}
+      {tagResult && <p className="rounded-lg bg-[#16261b] px-3 py-2 text-[13px] text-online">{tagResult}</p>}
       {error && <p className="text-accent-hover">{error}</p>}
     </Section>
   );
@@ -140,8 +172,43 @@ function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir
 
 function DisplaySection(): React.JSX.Element {
   const [home, setHome] = useSetting<HomePrefs>("home", DEFAULT_HOME);
+  const [order, setOrder] = useNameOrder();
+  const move = (index: number, delta: -1 | 1): void => {
+    const next = [...order];
+    const [lang] = next.splice(index, 1);
+    if (lang) next.splice(index + delta, 0, lang);
+    setOrder(next);
+  };
   return (
     <Section title="显示">
+      <Row label="名称显示顺序" hint="一个名称有好几种语言时先显示哪种；排第一的没有就往下退（像 nhentai 就是罗马字优先）">
+        <ol className="flex flex-col gap-1">
+          {order.map((lang, i) => (
+            <li key={lang} className="flex items-center gap-2 rounded-md bg-control px-2.5 py-1 text-[13px]">
+              <span className="w-4 text-ink-dim">{i + 1}</span>
+              <span className="w-14">{LANG_LABEL[lang]}</span>
+              <button
+                type="button"
+                disabled={i === 0}
+                onClick={() => move(i, -1)}
+                aria-label={`把${LANG_LABEL[lang]}往前移`}
+                className="rounded p-0.5 text-ink-dim enabled:hover:bg-border enabled:hover:text-ink disabled:opacity-20"
+              >
+                <ChevronUp className="size-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={i === order.length - 1}
+                onClick={() => move(i, 1)}
+                aria-label={`把${LANG_LABEL[lang]}往后移`}
+                className="rounded p-0.5 text-ink-dim enabled:hover:bg-border enabled:hover:text-ink disabled:opacity-20"
+              >
+                <ChevronDown className="size-4" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ol>
+      </Row>
       <Row label="首页随机推荐数量">
         <Segmented
           options={[

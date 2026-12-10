@@ -1,9 +1,10 @@
+import { useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import type { Kind, LibraryDir } from "../api";
 
 /**
  * 顶栏（设计稿 Main.dc.html 的 header）。
- * 「标签 / 收藏夹 / 统计」和搜索框先放着、点不了，对应的里程碑做到时再接上。
+ * 「收藏夹 / 统计」先放着、点不了，对应的里程碑做到时再接上。
  */
 export default function TopBar(props: {
   kind: Kind;
@@ -13,8 +14,17 @@ export default function TopBar(props: {
   /** 设置页开着时为 true（「设置」显示成选中） */
   settingsOpen: boolean;
   onSettings: () => void;
+  tagsOpen: boolean;
+  onTags: () => void;
+  /** 现在的搜索词（在搜索页时显示在框里） */
+  query: string;
+  onSearch: (query: string) => void;
 }): React.JSX.Element {
-  const { kind, onKind, dirs, onOpenLibrary, settingsOpen, onSettings } = props;
+  const { kind, onKind, dirs, onOpenLibrary, settingsOpen, onSettings, tagsOpen, onTags, query, onSearch } = props;
+  const [text, setText] = useState(query);
+  // 换了搜索词（例如点了搜索结果里的标签）框里跟着变
+  useEffect(() => setText(query), [query]);
+  const otherPage = settingsOpen || tagsOpen;
   // 同一块硬盘上可能有好几个目录：按硬盘合并
   const volumes = [...new Map(dirs.map((d) => [d.volumeId, d])).values()];
   const offline = volumes.filter((v) => !v.online);
@@ -23,9 +33,9 @@ export default function TopBar(props: {
     <button
       type="button"
       onClick={() => onKind(value)}
-      aria-current={kind === value && !settingsOpen ? "page" : undefined}
+      aria-current={kind === value && !otherPage ? "page" : undefined}
       className={`border-b-2 px-3.5 py-2.5 ${
-        kind === value && !settingsOpen ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+        kind === value && !otherPage ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
       }`}
     >
       {label}
@@ -43,19 +53,36 @@ export default function TopBar(props: {
       <nav className="flex gap-1">
         {tab("manga", "漫画")}
         {tab("video", "视频")}
-        {later("标签", "M4")}
+        <button
+          type="button"
+          onClick={onTags}
+          aria-current={tagsOpen ? "page" : undefined}
+          className={`border-b-2 px-3.5 py-2.5 ${
+            tagsOpen ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+          }`}
+        >
+          标签
+        </button>
         {later("收藏夹", "M5")}
       </nav>
-      <label className="flex h-10 min-w-0 flex-[1_1_260px] items-center gap-2 rounded-lg border border-border bg-control px-3 text-ink-dim">
+      <form
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) onSearch(text.trim());
+        }}
+        className="flex h-10 min-w-0 flex-[1_1_260px] items-center gap-2 rounded-lg border border-border bg-control px-3 text-ink-dim focus-within:border-accent"
+      >
         <Search className="size-4" aria-hidden="true" />
         <input
           type="search"
-          disabled
+          value={text}
+          onChange={(e) => setText(e.target.value)}
           aria-label="搜索"
-          placeholder="搜索（M4 再做）"
+          placeholder="中文、日文、英文、罗马字都能搜，也能搜编号 123456"
           className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-dim/60"
         />
-      </label>
+      </form>
       <nav className="flex gap-1">
         {later("统计", "M7")}
         <button

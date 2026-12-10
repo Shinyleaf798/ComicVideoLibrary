@@ -463,10 +463,10 @@ fn write_batch(
             Some(id) => {
                 tx.execute(
                     "UPDATE item SET volume_id = ?1, rel_path = ?2, name = ?3, format = ?4, size = ?5, mtime = ?6,
-                         fingerprint = ?7, has_thumb = ?8, missing_since = NULL
+                         fingerprint = ?7, has_thumb = ?8, missing_since = NULL, name_norm = ?10
                      WHERE id = ?9",
                     (target.volume_id, &item.rel, &item.name, &item.format, item.size as i64, item.mtime,
-                     &item.fingerprint, item.has_thumb, id),
+                     &item.fingerprint, item.has_thumb, id, crate::names::norm(&item.name)),
                 )?;
                 if known.contains_key(&item.rel) {
                     progress.updated += 1;
@@ -481,10 +481,10 @@ fn write_batch(
             }
             None => {
                 tx.execute(
-                    "INSERT INTO item (kind, fingerprint, volume_id, rel_path, name, format, size, mtime, has_thumb, added_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    "INSERT INTO item (kind, fingerprint, volume_id, rel_path, name, format, size, mtime, has_thumb, added_at, name_norm)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     (&target.kind, &item.fingerprint, target.volume_id, &item.rel, &item.name, &item.format,
-                     item.size as i64, item.mtime, item.has_thumb, now),
+                     item.size as i64, item.mtime, item.has_thumb, now, crate::names::norm(&item.name)),
                 )?;
                 if same_fingerprint { progress.duplicates += 1 } else { progress.added += 1 }
                 tx.last_insert_rowid()

@@ -3,6 +3,7 @@
 //! 全部写成 `async`：Tauri 2 的同步指令跑在主线程上，问一个断线的 NAS 或开一个对话框
 //! 就会让整个窗口卡住；async 指令跑在背景的线程池里。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -161,9 +162,13 @@ pub struct ItemPage {
 }
 
 /// 共用的 SELECT：作品 + 漫画 / 视频专属字段 + 所在硬盘。
-/// 标题：有中文标题先用中文，没有就用文件名（四语言和显示顺序在 M4 做）
+/// 标题按「显示语言顺序」挑第一个有的，都没有就用文件名（catalog::title_sql）
+pub(crate) fn item_select(conn: &rusqlite::Connection) -> String {
+    ITEM_SELECT.replace("__TITLE__", &crate::catalog::title_sql(&crate::catalog::name_order(conn)))
+}
+
 const ITEM_SELECT: &str = "
-    SELECT i.id, i.kind, COALESCE((SELECT t.value FROM item_title t WHERE t.item_id = i.id AND t.lang = 'zh'), i.name) AS title,
+    SELECT i.id, i.kind, __TITLE__ AS title,
            i.format, i.has_thumb, i.volume_id, i.missing_since IS NOT NULL, v.label,
            m.page_count, m.read_page, vi.duration_s, vi.width, vi.height, vi.watched_s
     FROM item i
@@ -209,8 +214,9 @@ pub async fn list_items(
     let offset = page.saturating_sub(1) as i64 * page_size;
     let mounts = state.mounts();
     let conn = state.conn()?;
+    let sel = item_select(&conn);
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM item WHERE kind = ?1", [&kind], |r| r.get(0))?;
-    let mut stmt = conn.prepare(&format!("{ITEM_SELECT} WHERE i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
     let items = stmt
         .query_map((&kind, page_size, offset), |r| summary_from_row(r, &mounts))?
         .collect::<Result<_, _>>()?;
@@ -242,9 +248,10 @@ pub struct ItemDetail {
 pub async fn get_item(state: State<'_, AppState>, id: i64) -> AppResult<ItemDetail> {
     let mounts = state.mounts();
     let conn = state.conn()?;
+    let sel = item_select(&conn);
     // 先拿和列表一样的那些字段……
     let summary = conn
-        .query_row(&format!("{ITEM_SELECT} WHERE i.id = ?1"), [id], |r| summary_from_row(r, &mounts))
+        .query_row(&format!("{sel} WHERE i.id = ?1"), [id], |r| summary_from_row(r, &mounts))
         .map_err(|_| msg("找不到这个作品"))?;
     // ……再拿详情页才要的
     conn.query_row(
@@ -310,13 +317,14 @@ pub async fn open_external(state: State<'_, AppState>, id: i64, start_s: Option<
 pub async fn continue_items(state: State<'_, AppState>, kind: String, limit: u32) -> AppResult<Vec<ItemSummary>> {
     let mounts = state.mounts();
     let conn = state.conn()?;
+    let sel = item_select(&conn);
     let halfway = if kind == "video" {
         "vi.watched_s >= 10 AND (vi.duration_s IS NULL OR vi.watched_s < vi.duration_s * 0.95)"
     } else {
         "m.read_page > 1 AND m.read_page < m.page_count"
     };
     let sql = format!(
-        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL AND {halfway}
+        "{sel} WHERE i.kind = ?1 AND i.missing_since IS NULL AND {halfway}
          ORDER BY i.last_opened_at DESC LIMIT ?2"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -335,10 +343,11 @@ pub async fn random_items(
 ) -> AppResult<Vec<ItemSummary>> {
     let mounts = state.mounts();
     let conn = state.conn()?;
+    let sel = item_select(&conn);
     // 排除的 id 用 JSON 阵列传进去，SQL 里用 json_each 展开 —— 不用自己拼一串 ?,?,?
     let exclude = serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
     let sql = format!(
-        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL
+        "{sel} WHERE i.kind = ?1 AND i.missing_since IS NULL
            AND i.id NOT IN (SELECT value FROM json_each(?3))
          ORDER BY i.open_count > 0, random() LIMIT ?2"
     );
@@ -399,6 +408,7 @@ const SETTING_KEYS: &[&str] = &[
     "home",   // 首页：随机推荐几部、要不要显示继续阅读
     "keys",   // 快捷键：{ 动作: [按键, …] }（见前端 src/keys.ts）
     "video",  // 视频：快进 / 后退步长、音量、时间标记列表要不要展开
+    "names",  // 名称显示语言顺序：{"order": ["zh", "ja", "ja-Latn", "en"]}（见 catalog.rs）
 ];
 
 #[derive(Serialize)]
@@ -473,6 +483,7 @@ pub async fn save_watch_progress(state: State<'_, AppState>, id: i64, seconds: f
 pub async fn related_items(state: State<'_, AppState>, id: i64, limit: u32) -> AppResult<Vec<ItemSummary>> {
     let mounts = state.mounts();
     let conn = state.conn()?;
+    let sel = item_select(&conn);
     let (kind, volume_id, rel): (String, i64, String) = conn
         .query_row("SELECT kind, volume_id, rel_path FROM item WHERE id = ?1", [id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -481,7 +492,7 @@ pub async fn related_items(state: State<'_, AppState>, id: i64, limit: u32) -> A
     // 所在文件夹（rel_path 去掉最后一段）
     let folder = rel.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default();
     let sql = format!(
-        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
+        "{sel} WHERE i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
            AND (?4 = '' OR substr(i.rel_path, 1, length(?4) + 1) = ?4 || '/')
            -- 只要这一层，不要子文件夹里的：剩下的路径里不能再有 /
            AND instr(CASE WHEN ?4 = '' THEN i.rel_path ELSE substr(i.rel_path, length(?4) + 2) END, '/') = 0
@@ -600,4 +611,123 @@ pub async fn delete_marker(state: State<'_, AppState>, id: i64) -> AppResult<()>
     state.conn()?.execute("DELETE FROM marker WHERE id = ?1", [id])?;
     let _ = std::fs::remove_file(crate::media::marker_thumb_path(&state.paths.thumbs_dir, id));
     Ok(())
+}
+
+// ============================== M4：名称、标签、搜索 ==============================
+
+use crate::catalog::{self, Entity, NameInput, Title};
+
+#[tauri::command]
+pub async fn list_entities(state: State<'_, AppState>, scope: String, kind: Option<String>) -> AppResult<Vec<Entity>> {
+    catalog::list_entities(&state.conn()?, &scope, kind.as_deref())
+}
+
+#[tauri::command]
+pub async fn item_entities(state: State<'_, AppState>, item_id: i64) -> AppResult<Vec<Entity>> {
+    catalog::item_entities(&state.conn()?, item_id)
+}
+
+/// 编辑时的输入提示
+#[tauri::command]
+pub async fn suggest_entities(
+    state: State<'_, AppState>,
+    scope: String,
+    kind: String,
+    query: String,
+    limit: u32,
+) -> AppResult<Vec<Entity>> {
+    catalog::suggest_entities(&state.conn()?, &scope, &kind, &query, limit.min(50) as usize)
+}
+
+#[tauri::command]
+pub async fn create_entity(state: State<'_, AppState>, scope: String, kind: String, names: Vec<NameInput>) -> AppResult<Entity> {
+    let conn = state.conn()?;
+    let id = catalog::create_entity(&conn, &scope, &kind, names)?;
+    catalog::get_entity(&conn, id)
+}
+
+#[tauri::command]
+pub async fn save_entity_names(state: State<'_, AppState>, id: i64, names: Vec<NameInput>) -> AppResult<Entity> {
+    let conn = state.conn()?;
+    catalog::save_entity_names(&conn, id, names)?;
+    catalog::get_entity(&conn, id)
+}
+
+/// 作品加上 / 拿掉一个标签（作者、系列……）
+#[tauri::command]
+pub async fn link_entity(state: State<'_, AppState>, item_id: i64, entity_id: i64, linked: bool) -> AppResult<()> {
+    catalog::link(&state.conn()?, item_id, entity_id, linked)
+}
+
+#[tauri::command]
+pub async fn merge_entities(state: State<'_, AppState>, target: i64, sources: Vec<i64>) -> AppResult<Entity> {
+    let conn = state.conn()?;
+    catalog::merge_entities(&conn, target, &sources)?;
+    catalog::get_entity(&conn, target)
+}
+
+#[tauri::command]
+pub async fn delete_entity(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    catalog::delete_entity(&state.conn()?, id)
+}
+
+#[tauri::command]
+pub async fn item_titles(state: State<'_, AppState>, item_id: i64) -> AppResult<Vec<Title>> {
+    catalog::item_titles(&state.conn()?, item_id)
+}
+
+#[tauri::command]
+pub async fn save_item_titles(state: State<'_, AppState>, item_id: i64, titles: Vec<Title>) -> AppResult<Vec<Title>> {
+    let conn = state.conn()?;
+    catalog::save_item_titles(&conn, item_id, titles)?;
+    catalog::item_titles(&conn, item_id)
+}
+
+/// 补全罗马字：有日文名、罗马字是空的或自动生成的，全部重新生成
+#[tauri::command]
+pub async fn regen_romaji(state: State<'_, AppState>) -> AppResult<usize> {
+    catalog::regen_romaji(&state.conn()?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchItem {
+    #[serde(flatten)]
+    summary: ItemSummary,
+    /// 为什么会搜到它
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResponse {
+    entities: Vec<crate::search::EntityHit>,
+    items: Vec<SearchItem>,
+}
+
+#[tauri::command]
+pub async fn search(state: State<'_, AppState>, query: String, kind: String, limit: u32) -> AppResult<SearchResponse> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let sel = item_select(&conn);
+    let found = crate::search::search(&conn, &query, &kind, limit.clamp(1, 1000) as usize)?;
+    // 一次查出全部作品的摘要，再照搜索结果的顺序排回去
+    let ids: Vec<i64> = found.items.iter().map(|h| h.id).collect();
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.id IN (SELECT value FROM json_each(?1))"))?;
+    let mut by_id: HashMap<i64, ItemSummary> = stmt
+        .query_map([serde_json::to_string(&ids).unwrap_or_default()], |r| summary_from_row(r, &mounts))?
+        .map(|s| s.map(|s| (s.id, s)))
+        .collect::<Result<_, _>>()?;
+    let items = found
+        .items
+        .into_iter()
+        .filter_map(|h| by_id.remove(&h.id).map(|summary| SearchItem { summary, reason: h.reason }))
+        .collect();
+    Ok(SearchResponse { entities: found.entities, items })
+}
+
+/// 从文件夹名生成标签（见 folder_tags.rs）
+#[tauri::command]
+pub async fn import_folder_tags(state: State<'_, AppState>, dir_id: i64) -> AppResult<crate::folder_tags::FolderTagResult> {
+    crate::folder_tags::import(&state.conn()?, dir_id)
 }

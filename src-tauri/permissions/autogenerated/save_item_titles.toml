@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-item-titles"
+description = "Enables the save_item_titles command without any pre-configured scope."
+commands.allow = ["save_item_titles"]
+
+[[permission]]
+identifier = "deny-save-item-titles"
+description = "Denies the save_item_titles command without any pre-configured scope."
+commands.deny = ["save_item_titles"]

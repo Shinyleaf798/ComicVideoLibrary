@@ -4,6 +4,7 @@ import { api, errorText, media, type ItemDetail, type ItemSummary, type Marker }
 import { formatDate, formatDuration, formatSize, resolutionLabel } from "../format";
 import { actionFor, keyLabel, keyName, typingIn, useKeyMap, type ActionId } from "../keys";
 import { useSetting } from "../settings";
+import ItemNames from "./ItemNames";
 import MarkerList from "./MarkerList";
 import Segmented from "./Segmented";
 import VideoPlayer from "./VideoPlayer";
@@ -32,8 +33,10 @@ export default function VideoPage(props: {
   /** 返回上一页（点相关视频换过来的，就回到上一个视频） */
   onBack: () => void;
   onOpen: (item: ItemSummary) => void;
+  /** 点标签 = 搜这个标签 */
+  onSearch: (query: string) => void;
 }): React.JSX.Element {
-  const { id, onBack, onOpen } = props;
+  const { id, onBack, onOpen, onSearch } = props;
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [related, setRelated] = useState<ItemSummary[]>([]);
@@ -302,9 +305,12 @@ export default function VideoPage(props: {
           <span className="ml-1.5">{item.rating ? `${item.rating} 星` : "未评分"}</span>
         </div>
 
-        <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[13px] text-ink-dim">
-          演员 / 系列 / 标签 / 来源：M4（名称与标签）做好后在这里显示和编辑。
-        </div>
+        <ItemNames
+          itemId={item.id}
+          kind="video"
+          onSearch={onSearch}
+          onTitlesChanged={() => api.getItem(id).then(setItem, console.error)}
+        />
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 rounded-lg border border-control bg-panel px-4 py-3.5 text-[13px]">
           {info.map(([label, value]) => (
@@ -338,10 +344,7 @@ export default function VideoPage(props: {
             <FolderOpen className="size-4" aria-hidden="true" />
             在资源管理器中显示
           </button>
-          {[
-            ["编辑标签", "M4"],
-            ["加入收藏", "M5"],
-          ].map(([label, milestone]) => (
+          {[["加入收藏", "M5"]].map(([label, milestone]) => (
             <button
               key={label}
               type="button"

@@ -20,12 +20,16 @@ mod commands;
 mod protocol;
 // 下面这些是 pub：examples/ 和以后的 tests/ 要直接用（不经过 Tauri）
 pub mod db;
+pub mod catalog;
 pub mod error;
 pub mod fingerprint;
+pub mod folder_tags;
 pub mod library;
 pub mod media;
+pub mod names;
 pub mod pages;
 pub mod scan;
+pub mod search;
 pub mod state;
 pub mod tools;
 pub mod volume;
@@ -75,6 +79,19 @@ pub fn run() {
             commands::add_marker,
             commands::update_marker,
             commands::delete_marker,
+            commands::list_entities,
+            commands::item_entities,
+            commands::suggest_entities,
+            commands::create_entity,
+            commands::save_entity_names,
+            commands::link_entity,
+            commands::merge_entities,
+            commands::delete_entity,
+            commands::item_titles,
+            commands::save_item_titles,
+            commands::regen_romaji,
+            commands::search,
+            commands::import_folder_tags,
         ])
         .setup(|app| {
             volume::quiet_errors();

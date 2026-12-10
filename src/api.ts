@@ -98,6 +98,64 @@ export interface ScanProgress {
   message: string | null;
 }
 
+// ---------------------------------------------------------------- M4：名称、标签、搜索
+
+/** 名称的语言：zh 中文、ja 日文、en 英文、ja-Latn 罗马字 */
+export type Lang = "zh" | "ja" | "en" | "ja-Latn";
+export type EntityKind = "author" | "series" | "character" | "tag" | "actor" | "language" | "category" | "site";
+
+export interface EntityName {
+  id: number;
+  lang: Lang | null;
+  value: string;
+  /** 自动生成的罗马字（使用者没改过） */
+  isAuto: boolean;
+  isAlias: boolean;
+}
+
+/** 作者、系列、角色、标签、演员…… */
+export interface Entity {
+  id: number;
+  /** 漫画和视频的标签分开（同名也是两个） */
+  scope: Kind;
+  kind: EntityKind;
+  names: EntityName[];
+  itemCount: number;
+}
+
+/** 送给后端的名称 */
+export interface NameInput {
+  lang: Lang | null;
+  value: string;
+  isAlias: boolean;
+  isAuto: boolean;
+}
+
+export interface Title {
+  lang: Lang;
+  value: string;
+  isAuto: boolean;
+}
+
+export interface EntityHit extends Entity {
+  /** 「匹配：别名」之类 */
+  reason: string;
+  /** 几部作品的 id（小封面） */
+  coverIds: number[];
+}
+
+export interface SearchItem extends ItemSummary {
+  /** 为什么会搜到：「匹配：日文名」「通过作者「某人」」「匹配：nhentai 编号 #123456」 */
+  reason: string;
+}
+
+export interface FolderTagResult {
+  items: number;
+  entitiesCreated: number;
+  linksAdded: number;
+  sourcesAdded: number;
+}
+
 export interface AppInfo {
   version: string;
   dataDir: string;
@@ -145,6 +203,28 @@ export const api = {
   updateMarker: (id: number, startS: number, endS: number | null, label: string) =>
     invoke<Marker>("update_marker", { id, startS, endS, label }),
   deleteMarker: (id: number) => invoke<void>("delete_marker", { id }),
+
+  /** 漫画（scope = manga）或视频那一边的标签 */
+  listEntities: (scope: Kind, kind?: EntityKind) => invoke<Entity[]>("list_entities", { scope, kind: kind ?? null }),
+  itemEntities: (itemId: number) => invoke<Entity[]>("item_entities", { itemId }),
+  suggestEntities: (scope: Kind, kind: EntityKind, query: string, limit = 8) =>
+    invoke<Entity[]>("suggest_entities", { scope, kind, query, limit }),
+  createEntity: (scope: Kind, kind: EntityKind, names: NameInput[]) =>
+    invoke<Entity>("create_entity", { scope, kind, names }),
+  saveEntityNames: (id: number, names: NameInput[]) => invoke<Entity>("save_entity_names", { id, names }),
+  /** 作品加上（linked = true）/ 拿掉一个标签 */
+  linkEntity: (itemId: number, entityId: number, linked: boolean) =>
+    invoke<void>("link_entity", { itemId, entityId, linked }),
+  /** sources 合并进 target */
+  mergeEntities: (target: number, sources: number[]) => invoke<Entity>("merge_entities", { target, sources }),
+  deleteEntity: (id: number) => invoke<void>("delete_entity", { id }),
+  itemTitles: (itemId: number) => invoke<Title[]>("item_titles", { itemId }),
+  saveItemTitles: (itemId: number, titles: Title[]) => invoke<Title[]>("save_item_titles", { itemId, titles }),
+  /** 补全罗马字，回传生成了几个 */
+  regenRomaji: () => invoke<number>("regen_romaji"),
+  search: (query: string, kind: Kind, limit = 300) =>
+    invoke<{ entities: EntityHit[]; items: SearchItem[] }>("search", { query, kind, limit }),
+  importFolderTags: (dirId: number) => invoke<FolderTagResult>("import_folder_tags", { dirId }),
 
   getSettings: () => invoke<Record<string, unknown>>("get_settings"),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),

@@ -282,6 +282,22 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE item_manga;
     ALTER TABLE item_manga_new RENAME TO item_manga;
     "#,
+    // 4：文件名的搜索键（统一写法，见 names.rs）。作品还没有标题时，文件名就是唯一能搜的名称。
+    // 统一写法要用 Rust 算，所以这里只加栏位；旧资料在开软件时由 catalog::backfill_name_norm 补上
+    r#"
+    ALTER TABLE item ADD COLUMN name_norm TEXT;
+    "#,
+    // 5：标签分成漫画、视频各一份（用户决定，2026-12-10：两个区完全分开）。
+    // 旧资料：只连着视频的 → video，其他 → manga；演员没连任何作品的也算 video。
+    // 同时连着漫画和视频的，开软件时由 catalog::split_mixed_scopes 拆成两个
+    r#"
+    ALTER TABLE entity ADD COLUMN scope TEXT NOT NULL DEFAULT 'manga' CHECK (scope IN ('manga', 'video'));
+    UPDATE entity SET scope = 'video'
+     WHERE id IN (SELECT ie.entity_id FROM item_entity ie JOIN item i ON i.id = ie.item_id WHERE i.kind = 'video')
+       AND id NOT IN (SELECT ie.entity_id FROM item_entity ie JOIN item i ON i.id = ie.item_id WHERE i.kind = 'manga');
+    UPDATE entity SET scope = 'video' WHERE kind = 'actor' AND id NOT IN (SELECT entity_id FROM item_entity);
+    CREATE INDEX entity_scope_kind ON entity(scope, kind);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

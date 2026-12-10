@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-entity"
+description = "Enables the create_entity command without any pre-configured scope."
+commands.allow = ["create_entity"]
+
+[[permission]]
+identifier = "deny-create-entity"
+description = "Denies the create_entity command without any pre-configured scope."
+commands.deny = ["create_entity"]

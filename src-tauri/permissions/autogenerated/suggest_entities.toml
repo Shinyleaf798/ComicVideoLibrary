@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-suggest-entities"
+description = "Enables the suggest_entities command without any pre-configured scope."
+commands.allow = ["suggest_entities"]
+
+[[permission]]
+identifier = "deny-suggest-entities"
+description = "Denies the suggest_entities command without any pre-configured scope."
+commands.deny = ["suggest_entities"]

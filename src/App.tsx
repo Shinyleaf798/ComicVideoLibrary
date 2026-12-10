@@ -5,12 +5,20 @@ import LibraryHome from "./components/LibraryHome";
 import MangaDetail from "./components/MangaDetail";
 import MangaReader from "./components/MangaReader";
 import ScanBanner from "./components/ScanBanner";
+import SearchPage from "./components/SearchPage";
 import SettingsPage from "./components/SettingsPage";
+import TagsPage from "./components/TagsPage";
 import TopBar from "./components/TopBar";
 import VideoPage from "./components/VideoPage";
 
 /** 现在看的是哪一页。页面还不多，不用路由库 */
-type View = { name: "home" } | { name: "manga"; id: number } | { name: "video"; id: number } | { name: "settings" };
+type View =
+  | { name: "home" }
+  | { name: "manga"; id: number }
+  | { name: "video"; id: number }
+  | { name: "settings" }
+  | { name: "tags" }
+  | { name: "search"; q: string };
 
 /**
  * 「上一页」用浏览器自己的历史记录（history.pushState）：每换一个画面就记一笔，
@@ -65,7 +73,13 @@ export default function App(): React.JSX.Element {
 
   // 现在是哪个画面（popstate 时判断「画面换了没有」用：只是关掉阅读器的话，底下的页面不要捲回顶部）
   const viewKey = (v: View, k: Kind): string =>
-    v.name === "home" ? `home-${k}` : v.name === "settings" ? "settings" : `${v.name}-${v.id}`;
+    v.name === "home"
+      ? `home-${k}`
+      : v.name === "settings" || v.name === "tags"
+        ? v.name
+        : v.name === "search"
+          ? `search-${k}-${v.q}`
+          : `${v.name}-${v.id}`;
   const currentKey = useRef(viewKey(view, kind));
   currentKey.current = viewKey(view, kind);
 
@@ -128,15 +142,34 @@ export default function App(): React.JSX.Element {
         onOpenLibrary={() => setShowLibrary(true)}
         settingsOpen={view.name === "settings"}
         onSettings={() => go({ name: "settings" })}
+        tagsOpen={view.name === "tags"}
+        onTags={() => go({ name: "tags" })}
+        query={view.name === "search" ? view.q : ""}
+        onSearch={(q) => go({ name: "search", q })}
       />
       {scan && <ScanBanner progress={scan} onDismiss={() => setScan(null)} />}
 
       {/* key 换了（换页面、切换漫画 / 视频）整页重新淡入 */}
       <div key={viewKey(view, kind)} className="animate-fade-in">
-      {view.name === "settings" ? (
+      {view.name === "search" ? (
+        <SearchPage
+          query={view.q}
+          kind={kind}
+          onKind={(k) => go({ name: "search", q: view.q }, k)}
+          onSearch={(q) => go({ name: "search", q })}
+          onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
+        />
+      ) : view.name === "tags" ? (
+        <TagsPage scope={kind} onScope={(k) => go({ name: "tags" }, k)} onSearch={(q) => go({ name: "search", q })} />
+      ) : view.name === "settings" ? (
         <SettingsPage dirs={dirs} scanning={scanning} onAddDir={() => setShowLibrary(true)} />
       ) : view.name === "video" ? (
-        <VideoPage id={view.id} onBack={back} onOpen={(item) => go({ name: "video", id: item.id })} />
+        <VideoPage
+          id={view.id}
+          onBack={back}
+          onOpen={(item) => go({ name: "video", id: item.id })}
+          onSearch={(q) => go({ name: "search", q }, "video")}
+        />
       ) : view.name === "manga" ? (
         <MangaDetail
           id={view.id}
@@ -144,6 +177,7 @@ export default function App(): React.JSX.Element {
           onBack={back}
           onHome={() => go({ name: "home" }, "manga")}
           onRead={(page) => go(view, kind, { id: view.id, page })}
+          onSearch={(q) => go({ name: "search", q }, "manga")}
         />
       ) : (
         <LibraryHome

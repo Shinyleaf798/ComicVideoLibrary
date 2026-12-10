@@ -31,6 +31,13 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 zip = { version = "2", default-features = false, features = ["deflate"] }
 percent-encoding = "2"
 thiserror = "2"
+# 名称与搜索（M4）：
+# - lindera + 内嵌 IPADIC 词典：日文分词取读音（汉字 → 片假名），用来自动生成罗马字
+# - wana_kana：假名 ↔ 罗马字
+# - unicode-normalization：全角 / 半角统一（NFKC）、去掉长音符号（ō → o）
+lindera = { version = "7.4", default-features = false, features = ["embed-ipadic"] }
+wana_kana = "5"
+unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 # 认硬盘：卷序号（GetVolumeInformationW）、网络磁盘对应的共享（WNetGetConnectionW）

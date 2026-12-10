@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-item-titles"
+description = "Enables the item_titles command without any pre-configured scope."
+commands.allow = ["item_titles"]
+
+[[permission]]
+identifier = "deny-item-titles"
+description = "Denies the item_titles command without any pre-configured scope."
+commands.deny = ["item_titles"]
