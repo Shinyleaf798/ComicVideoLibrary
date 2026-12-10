@@ -14,6 +14,15 @@
     "allow-list-items",
     "allow-get-item",
     "allow-mark-opened",
-    "allow-open-external"
+    "allow-open-external",
+    "allow-continue-items",
+    "allow-random-items",
+    "allow-save-read-progress",
+    "allow-set-manga-direction",
+    "allow-set-rating",
+    "allow-show-in-folder",
+    "allow-get-settings",
+    "allow-set-setting",
+    "allow-get-app-info"
   ]
 }

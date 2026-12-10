@@ -6,7 +6,9 @@ Windows 桌面软件（**Tauri 2 + React + TypeScript + Tailwind**，后端 Rust
 
 ## 进度
 - M0 最小验证：做完，用户测过（2026-12-10）。扫描 → SQLite → 封面网格 → `media://` 播视频（Range）→ 简易阅读器。
-- M1 数据层：做完，用户测过（2026-12-10）。下一步 M2 漫画主线。全部表 + FTS5、按卷序号认硬盘、增量扫描、搬家 / 改名后认回原来那一条。
+- M1 数据层：做完，用户测过（2026-12-10）。全部表 + FTS5、按卷序号认硬盘、增量扫描、搬家 / 改名后认回原来那一条。
+- M2 漫画主线：做完，用户测过（2026-12-10）。首页（继续阅读、随机推荐）、详情页、完整阅读器（含放大）、阅读进度、设置页（快捷键、阅读器、显示、程序信息）。
+- 下一步：M3 视频主线。
 
 ## 常用命令
 ```
@@ -21,7 +23,9 @@ npm run typecheck
   推送账户固定 Shinyleaf798（本仓库的 remote URL 和 `credential.https://github.com.username` 已设好）。
 - 前端只通过 [src/api.ts](src/api.ts) 调后端。**加一个指令要改三处**：`src-tauri/build.rs` 的 `COMMANDS`、
   `src-tauri/capabilities/default.json`、`src-tauri/src/lib.rs` 的 `generate_handler!`（和 ModShelf 同一套）。
-- 配色只在 [src/styles.css](src/styles.css) 的 `@theme` 里改。
+- 配色只在 [src/styles.css](src/styles.css) 的 `@theme` 里改；淡入动画是 `animate-fade-in`（也定义在那里）。
+- 分段按钮一律用 [Segmented.tsx](src/components/Segmented.tsx)（选中的底色会滑过去），不要各自手写。
+- 首页的排序、每行几部存在设置的 `home`（漫画、视频各自记）；页码和捲动位置记在内存，进详情页再回来会恢复。
 - CSP 只写在 [index.html](index.html)；`vite.config.ts` 只在开发时放宽 inline script。
 - 数据库改表：在 `src-tauri/src/db.rs` 的 `MIGRATIONS` **后面加新脚本**，不改旧的。
 - 数据库连接每次用每次开（WAL），不共用 `Mutex<Connection>`；扫描线程池不碰数据库，结果经 channel 回扫描线程写入。
@@ -30,6 +34,14 @@ npm run typecheck
   （`volume::join`）。硬盘认法见 `volume.rs`：本机 / 外接是 `serial:<文件系统>-<卷序号>`，NAS 是 `unc:<共享>`。
 - 扫描时找不到的作品只标 `missing_since`，**不删**；目录本身不在（硬盘没接）时扫描直接报错，什么都不标。
 - 作品显示名：有 `item_title` 的中文标题就用，没有就用 `item.name`（文件 / 文件夹名）。四语言和显示顺序是 M4。
+- 前端设置用 [src/settings.ts](src/settings.ts) 的 `useSetting(key, 默认值)`，存在 `setting` 表；能用的键列在 `commands.rs` 的 `SETTING_KEYS`。
+- 阅读器：模式、缩放、倍率、预载、点击翻页、默认方向是全局设置（`reader`，读的时候一律经过 `useReaderPrefs()` 整理旧值）。
+  `item_manga.direction` 是 NULL = 跟着默认方向（左→右）；只有在阅读器里切换过的才存值。
+  双页时第 1 页单独，之后 (2,3)、(4,5)……放大最小 1.0×。点画面按左半边 / 右半边翻页。
+  顶栏和底栏平常藏起来，鼠标靠近上下边缘或按右键才显示，离开后过 `hideDelay` 秒（默认 2.5）才收起；
+  收起时左上角显示「页数 / 总页数」。齿轮打开简易设置面板；全屏只有快捷键（F），没有按钮。打开时锁住 `<html>` 的捲动。
+- 快捷键在 [src/keys.ts](src/keys.ts)：动作列表 `ACTION_GROUPS` + 默认按键，存在设置的 `keys`；设置页自动列出所有动作。
+  新功能（例如 M3 视频）要快捷键就加进 `ACTION_GROUPS`，不要在组件里写死按键。
 - 资料目录：开发版 `.dev-data/`（项目里），正式版 `%APPDATA%\MyLibrary`。缩略图按指纹命名。
 - 外部程序：ffmpeg/ffprobe 在 `G:\Programming\ffmpeg\<版本>\bin\`，mpv 在 `G:\Programming\mpv\`（`tools.rs`，M7 改成设置项）。
 - `E:\Seed\真人视频\AI换脸` 不处理（用户说只是测试用的照片）。
@@ -38,5 +50,6 @@ npm run typecheck
 - 硬盘名称用的是卷标（例如 E 盘是「SPA60」），改名成「HDD-01」要等 M7 的设置页。
 - 跨硬盘搬家（HDD → NAS）：原来的硬盘**没接上**时没办法确认原位还在不在，会先算成「可能重复」。
 - M1 的迁移把 M0 的测试资料删掉重建了，目录要重新加一次（缩略图按指纹命名，会直接沿用）。
-- 视频页用浏览器自带控制栏；〈 ▶ 〉播放器、时间标记是 M3。阅读器只有单页右→左，其余是 M2。
+- 视频页用浏览器自带控制栏；〈 ▶ 〉播放器、时间标记是 M3。
+- 详情页的四语言名称、标签（M4）、收藏夹（M5）、来源和抓取（M6）先放占位，按钮点不了。
 - zip 里没标 UTF-8 的日文文件名会被解成 CP437 乱码（只影响显示，读页正常），ModShelf 的 `entry_name` 有解法。

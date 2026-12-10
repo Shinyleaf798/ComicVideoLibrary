@@ -19,6 +19,19 @@
   --color-marker: #fbbf24;      /* 时间标记、离线提示（黄） */
   --color-online: #4ade80;      /* 硬盘在线（绿） */
 
+  /* 淡入：换页、换排序、切换页面时用（class 写 animate-fade-in） */
+  --animate-fade-in: fade-in 220ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
   /* 设计稿用 Inter + Noto Sans SC；软件要能离线用，所以先用系统自带的字体 */
   --font-sans: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
 }

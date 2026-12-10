@@ -60,6 +60,15 @@ pub fn run() {
             commands::get_item,
             commands::mark_opened,
             commands::open_external,
+            commands::continue_items,
+            commands::random_items,
+            commands::save_read_progress,
+            commands::set_manga_direction,
+            commands::set_rating,
+            commands::show_in_folder,
+            commands::get_settings,
+            commands::set_setting,
+            commands::get_app_info,
         ])
         .setup(|app| {
             volume::quiet_errors();

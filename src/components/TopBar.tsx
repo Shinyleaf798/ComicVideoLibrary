@@ -3,15 +3,18 @@ import type { Kind, LibraryDir } from "../api";
 
 /**
  * 顶栏（设计稿 Main.dc.html 的 header）。
- * 「标签 / 收藏夹 / 统计 / 设置」和搜索框先放着、点不了，对应的里程碑做到时再接上。
+ * 「标签 / 收藏夹 / 统计」和搜索框先放着、点不了，对应的里程碑做到时再接上。
  */
 export default function TopBar(props: {
   kind: Kind;
   onKind: (kind: Kind) => void;
   dirs: LibraryDir[];
   onOpenLibrary: () => void;
+  /** 设置页开着时为 true（「设置」显示成选中） */
+  settingsOpen: boolean;
+  onSettings: () => void;
 }): React.JSX.Element {
-  const { kind, onKind, dirs, onOpenLibrary } = props;
+  const { kind, onKind, dirs, onOpenLibrary, settingsOpen, onSettings } = props;
   // 同一块硬盘上可能有好几个目录：按硬盘合并
   const volumes = [...new Map(dirs.map((d) => [d.volumeId, d])).values()];
   const offline = volumes.filter((v) => !v.online);
@@ -20,9 +23,9 @@ export default function TopBar(props: {
     <button
       type="button"
       onClick={() => onKind(value)}
-      aria-current={kind === value ? "page" : undefined}
+      aria-current={kind === value && !settingsOpen ? "page" : undefined}
       className={`border-b-2 px-3.5 py-2.5 ${
-        kind === value ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+        kind === value && !settingsOpen ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
       }`}
     >
       {label}
@@ -55,7 +58,16 @@ export default function TopBar(props: {
       </label>
       <nav className="flex gap-1">
         {later("统计", "M7")}
-        {later("设置", "M7")}
+        <button
+          type="button"
+          onClick={onSettings}
+          aria-current={settingsOpen ? "page" : undefined}
+          className={`border-b-2 px-3.5 py-2.5 ${
+            settingsOpen ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+          }`}
+        >
+          设置
+        </button>
       </nav>
       {/* 硬盘状态只是显示（鼠标停留看每个目录），不能点 */}
       {dirs.length > 0 && (

@@ -46,14 +46,23 @@ export interface ItemSummary {
   height: number | null;
 }
 
+export type Direction = "rtl" | "ltr";
+
 export interface ItemDetail extends ItemSummary {
+  /** 现在的完整路径（硬盘没接上时是上次的路径） */
   path: string;
+  /** 显示用的位置：`SPA60 : /Seed/漫画/作品` */
+  location: string;
   size: number;
   fingerprint: string;
   codec: string | null;
   playableInline: boolean | null;
   addedAt: number;
+  lastOpenedAt: number | null;
   openCount: number;
+  rating: number | null;
+  /** 漫画阅读方向（视频是 null） */
+  direction: Direction | null;
 }
 
 export interface ScanProgress {
@@ -77,6 +86,17 @@ export interface ScanProgress {
   message: string | null;
 }
 
+export interface AppInfo {
+  version: string;
+  dataDir: string;
+  dbFile: string;
+  thumbsDir: string;
+  /** 找不到是 null */
+  ffmpeg: string | null;
+  ffprobe: string | null;
+  mpv: string | null;
+}
+
 export const api = {
   listLibraryDirs: () => invoke<LibraryDir[]>("list_library_dirs"),
   /** 打开选文件夹的对话框；取消时回传 null */
@@ -90,6 +110,23 @@ export const api = {
   markOpened: (id: number) => invoke<void>("mark_opened", { id }),
   /** 用 mpv 打开；startS 给了就从那一秒开始 */
   openExternal: (id: number, startS?: number) => invoke<void>("open_external", { id, startS: startS ?? null }),
+
+  /** 继续阅读：读到一半的，最近读的在前 */
+  continueItems: (kind: Kind, limit: number) => invoke<ItemSummary[]>("continue_items", { kind, limit }),
+  /** 随机推荐，优先挑从没打开过的；exclude 里的不会被抽到 */
+  randomItems: (kind: Kind, count: number, exclude: number[] = []) =>
+    invoke<ItemSummary[]>("random_items", { kind, count, exclude }),
+  /** 读到第几页（从 1 开始） */
+  saveReadProgress: (id: number, page: number) => invoke<void>("save_read_progress", { id, page }),
+  setMangaDirection: (id: number, direction: Direction) => invoke<void>("set_manga_direction", { id, direction }),
+  /** 1–5 星；null = 清除 */
+  setRating: (id: number, rating: number | null) => invoke<void>("set_rating", { id, rating }),
+  showInFolder: (id: number) => invoke<void>("show_in_folder", { id }),
+
+  getSettings: () => invoke<Record<string, unknown>>("get_settings"),
+  getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  /** key 只能是后端 SETTING_KEYS 里的（reader、home） */
+  setSetting: (key: string, value: unknown) => invoke<void>("set_setting", { key, value }),
 };
 
 /** 订阅扫描进度（Rust 的 scan.rs 发出 `scan://progress` 事件） */
@@ -108,6 +145,8 @@ export const media = {
   thumb: (id: number) => `${MEDIA_BASE}thumb/${id}`,
   /** n 从 1 开始 */
   page: (id: number, n: number) => `${MEDIA_BASE}item/${id}/page/${n}`,
+  /** 第 n 页的小缩略图（第一次要时才生成） */
+  pageThumb: (id: number, n: number) => `${MEDIA_BASE}item/${id}/pagethumb/${n}`,
   video: (id: number) => `${MEDIA_BASE}item/${id}/video`,
 };
 

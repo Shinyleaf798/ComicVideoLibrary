@@ -4,6 +4,7 @@
 //! | --- | --- |
 //! | `thumb/{id}` | 封面缩略图（本机 SSD 上的缓存） |
 //! | `item/{id}/page/{n}` | 漫画第 n 页（从 1 开始），文件夹或压缩包都行 |
+//! | `item/{id}/pagethumb/{n}` | 第 n 页的小缩略图（详情页「全部页面」用，第一次要时才生成） |
 //! | `item/{id}/video` | 视频文件，**支持 HTTP Range** |
 //!
 //! 安全：网址里只有作品的 id，真正的路径从数据库查 —— 网页没办法借这个协议去读任意文件。
@@ -47,7 +48,8 @@ pub fn handle(app: &AppHandle, request: &Request<Vec<u8>>) -> Resp {
     let state = app.state::<AppState>();
     let result = match parts.as_slice() {
         ["thumb", id] => thumb(&state, id),
-        ["item", id, "page", n] => page(&state, id, n),
+        ["item", id, "page", n] => page(&state, id, n, false),
+        ["item", id, "pagethumb", n] => page(&state, id, n, true),
         ["item", id, "video"] => {
             let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
             video(&state, id, range)
@@ -112,14 +114,28 @@ fn thumb(state: &AppState, id: &str) -> AppResult<Resp> {
     Ok(bytes("image/jpeg", body, "max-age=86400"))
 }
 
-fn page(state: &AppState, id: &str, n: &str) -> AppResult<Resp> {
-    let (format, path, _) = item_path(state, parse_id(id)?)?;
+/// 漫画第 n 页（从 1 开始）；`thumb` = 要小缩略图
+fn page(state: &AppState, id: &str, n: &str, thumb: bool) -> AppResult<Resp> {
+    let id = parse_id(id)?;
     let n: usize = n.parse().map_err(|_| msg("页码不是数字"))?;
     if n == 0 {
         return Err(msg("页码从 1 开始"));
     }
-    let (body, mime) = MangaSource::new(path, &format).read_page(n - 1)?;
-    Ok(bytes(mime, body, "max-age=3600"))
+    let (format, path, fingerprint) = item_path(state, id)?;
+    // 小缩略图已经做过就直接给，连硬盘都不用碰（硬盘没接上时上面 item_path 就会先报错）
+    let thumb_file = media::page_thumb_path(&state.paths.thumbs_dir, &fingerprint, n);
+    if thumb && thumb_file.is_file() {
+        return Ok(bytes("image/jpeg", std::fs::read(&thumb_file)?, "max-age=86400"));
+    }
+    let source = MangaSource::new(path, &format);
+    let names = state.page_names(id, &fingerprint, || source.list_pages())?;
+    let name = names.get(n - 1).ok_or_else(|| msg(format!("没有第 {n} 页")))?;
+    let (body, mime) = source.read_named(name)?;
+    if !thumb {
+        return Ok(bytes(mime, body, "max-age=3600"));
+    }
+    media::make_image_thumb(&body, &thumb_file, media::PAGE_THUMB_W)?;
+    Ok(bytes("image/jpeg", std::fs::read(&thumb_file)?, "max-age=86400"))
 }
 
 fn video_mime(format: &str) -> &'static str {

@@ -1,6 +1,7 @@
 //! 软件的共用状态：资料目录在哪、外部程序在哪、哪些硬盘接着、现在有没有在扫描。
 //! 指令通过 `State<AppState>` 拿到它，不用全局变量。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -50,7 +51,19 @@ pub struct AppState {
     scan: Mutex<Option<ScanJob>>,
     /// 上次看到的「接着的硬盘」。界面每 10 秒问一次 list_library_dirs 时更新
     mounts: Mutex<Mounts>,
+    /// 最近打开的几部漫画的页面列表（见 [`AppState::page_names`]）
+    page_cache: Mutex<HashMap<i64, PageList>>,
 }
+
+/// 一部漫画排好序的页面名称。记着指纹：文件换了（重新扫描后指纹变了）就重新列
+#[derive(Clone)]
+pub struct PageList {
+    pub fingerprint: String,
+    pub names: Arc<Vec<String>>,
+}
+
+/// 页面列表最多记几部（每部只是一串文件名，很小）
+const PAGE_CACHE_MAX: usize = 32;
 
 /// 锁住时如果另一个线程拿着锁 panic 了，锁会被标成「中毒」；里面的资料照样能用，不让软件卡死
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -63,7 +76,13 @@ impl AppState {
         let mut conn = db::open(&paths.db_file)?;
         db::migrate(&mut conn)?;
         let mounts = library::refresh_mounts(&conn)?;
-        Ok(Self { paths, tools: Tools::find(), scan: Mutex::new(None), mounts: Mutex::new(mounts) })
+        Ok(Self {
+            paths,
+            tools: Tools::find(),
+            scan: Mutex::new(None),
+            mounts: Mutex::new(mounts),
+            page_cache: Mutex::new(HashMap::new()),
+        })
     }
 
     /// 开一个新的数据库连接（为什么每次开新的，见 db.rs 开头）
@@ -86,5 +105,26 @@ impl AppState {
     /// 上次看到的「接着的硬盘」（不重新问 Windows，很快）
     pub fn mounts(&self) -> Mounts {
         lock(&self.mounts).clone()
+    }
+
+    /// 一部漫画的页面列表。翻页时每一页都要用，但列一次文件夹 / 读一次压缩包目录
+    /// 在 HDD 上要几十毫秒，所以记起来；`list` 只在没记过（或文件换了）时才调用。
+    pub fn page_names(
+        &self,
+        id: i64,
+        fingerprint: &str,
+        list: impl FnOnce() -> AppResult<Vec<String>>,
+    ) -> AppResult<Arc<Vec<String>>> {
+        if let Some(hit) = lock(&self.page_cache).get(&id).filter(|p| p.fingerprint == fingerprint) {
+            return Ok(Arc::clone(&hit.names));
+        }
+        // 列的时候不拿着锁：别的请求照样可以读缓存
+        let names = Arc::new(list()?);
+        let mut cache = lock(&self.page_cache);
+        if cache.len() >= PAGE_CACHE_MAX {
+            cache.clear(); // 简单粗暴：满了就全部清掉，重新开始记
+        }
+        cache.insert(id, PageList { fingerprint: fingerprint.to_owned(), names: Arc::clone(&names) });
+        Ok(names)
     }
 }

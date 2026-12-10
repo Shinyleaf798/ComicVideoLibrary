@@ -267,6 +267,21 @@ const MIGRATIONS: &[&str] = &[
         DELETE FROM name_fts WHERE rowid = -old.id;
     END;
     "#,
+    // 3：阅读方向改成「空的 = 跟着阅读器设置里的默认方向」（默认改成左→右）。
+    // 以前每部都被写死成 rtl，这里全部清空；以后只有用户在阅读器里切换过的才会各自记住。
+    // SQLite 不能直接改栏位的默认值，所以建一张新表、搬资料、换名字。
+    r#"
+    CREATE TABLE item_manga_new (
+        item_id    INTEGER PRIMARY KEY REFERENCES item(id) ON DELETE CASCADE,
+        page_count INTEGER NOT NULL,
+        read_page  INTEGER NOT NULL DEFAULT 0,
+        direction  TEXT CHECK (direction IN ('rtl', 'ltr'))   -- NULL = 跟着默认方向
+    );
+    INSERT INTO item_manga_new (item_id, page_count, read_page)
+        SELECT item_id, page_count, read_page FROM item_manga;
+    DROP TABLE item_manga;
+    ALTER TABLE item_manga_new RENAME TO item_manga;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

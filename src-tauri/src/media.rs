@@ -9,7 +9,9 @@ use crate::error::{msg, AppResult};
 use crate::tools::quiet_command;
 
 /// 缩略图宽度（像素）。网格最大约 240px 宽，留一点给高 DPI 屏幕
-const MANGA_THUMB_W: u32 = 360;
+pub const MANGA_THUMB_W: u32 = 360;
+/// 详情页「全部页面」的小缩略图（网格约 120px 宽）
+pub const PAGE_THUMB_W: u32 = 240;
 const VIDEO_THUMB_W: u32 = 480;
 
 /// 缩略图按指纹命名：作品搬家、改名后，缩略图照样对得上
@@ -19,9 +21,23 @@ pub fn thumb_path(thumbs_dir: &Path, fingerprint: &str) -> PathBuf {
 
 /// 用漫画第一页做封面缩略图
 pub fn make_manga_thumb(page_bytes: &[u8], out: &Path) -> AppResult<()> {
+    make_image_thumb(page_bytes, out, MANGA_THUMB_W)
+}
+
+/// 某一页的小缩略图放哪里：`thumbs/pages/<指纹>/<页码>.jpg`（按需生成，删掉也没关系）
+pub fn page_thumb_path(thumbs_dir: &Path, fingerprint: &str, page: usize) -> PathBuf {
+    thumbs_dir.join("pages").join(fingerprint).join(format!("{page}.jpg"))
+}
+
+/// 把一张图缩成宽 `width` 的 JPEG
+pub fn make_image_thumb(page_bytes: &[u8], out: &Path, width: u32) -> AppResult<()> {
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let img = image::load_from_memory(page_bytes)?;
     // thumbnail 会保持比例，缩到「宽不超过 W、高不超过 1.5W」之内
-    let small = img.thumbnail(MANGA_THUMB_W, MANGA_THUMB_W * 3 / 2);
+    // （条漫的长图会被高度限制住，变得很窄，所以高度放宽到 4 倍）
+    let small = img.thumbnail(width, width * 4);
     // JPEG 没有透明通道，PNG / WebP 先转成 RGB
     let rgb = image::DynamicImage::ImageRgb8(small.to_rgb8());
     let file = std::io::BufWriter::new(std::fs::File::create(out)?);

@@ -14,6 +14,17 @@ const COMMANDS: &[&str] = &[
     // ---- 阅读 / 播放 ----
     "mark_opened",
     "open_external",
+    // ---- M2：漫画首页、详情、阅读器 ----
+    "continue_items",
+    "random_items",
+    "save_read_progress",
+    "set_manga_direction",
+    "set_rating",
+    "show_in_folder",
+    // ---- 设置 ----
+    "get_settings",
+    "set_setting",
+    "get_app_info",
 ];
 
 fn main() {

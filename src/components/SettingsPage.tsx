@@ -1,0 +1,405 @@
+import { useEffect, useState } from "react";
+import { Keyboard, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { api, errorText, type AppInfo, type LibraryDir } from "../api";
+import { formatDate } from "../format";
+import {
+  ACTION_GROUPS,
+  ALL_ACTIONS,
+  DEFAULT_KEYS,
+  MAX_KEYS,
+  keyLabel,
+  keyName,
+  useKeyMap,
+  type ActionId,
+  type KeyMap,
+} from "../keys";
+import { useSetting } from "../settings";
+import Segmented from "./Segmented";
+import { DEFAULT_HOME, type HomePrefs } from "./HomeSections";
+import { DIRS, FITS, HIDE_DELAYS, MODES, hideDelayLabel, useReaderPrefs, type ClickZones } from "./MangaReader";
+
+/**
+ * 设置页（设计稿 Settings.dc.html）。现在有：媒体库文件夹、显示、阅读器、快捷键、程序信息。
+ * 名称显示顺序（M4）、资料抓取（M6）、备份与导出 / 缓存（M7）之后加。
+ * 每一项改了马上生效、马上存，没有「保存」按钮。
+ */
+export default function SettingsPage(props: {
+  dirs: LibraryDir[];
+  scanning: boolean;
+  onAddDir: () => void;
+}): React.JSX.Element {
+  const { dirs, scanning, onAddDir } = props;
+  return (
+    <main className="mx-auto flex max-w-[900px] flex-col gap-6 px-10 pt-7 pb-16">
+      <h1 className="text-[22px] font-bold">设置</h1>
+      <LibrarySection dirs={dirs} scanning={scanning} onAddDir={onAddDir} />
+      <DisplaySection />
+      <ReaderSection />
+      <KeysSection />
+      <InfoSection />
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------- 共用的小零件
+
+function Section(props: { title: string; action?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <section className="rounded-xl border border-control bg-panel p-5">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="text-base font-bold">{props.title}</h2>
+        {props.action}
+      </div>
+      <div className="flex flex-col gap-4">{props.children}</div>
+    </section>
+  );
+}
+
+/** 一行设置：左边名称（和说明），右边控件 */
+function Row(props: { label: string; hint?: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="flex items-center justify-between gap-6">
+      <div className="min-w-0">
+        <div>{props.label}</div>
+        {props.hint && <div className="mt-0.5 text-xs text-ink-dim">{props.hint}</div>}
+      </div>
+      <div className="shrink-0">{props.children}</div>
+    </div>
+  );
+}
+
+function Toggle(props: { checked: boolean; onChange: (checked: boolean) => void; label: string }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={props.checked}
+      aria-label={props.label}
+      onClick={() => props.onChange(!props.checked)}
+      className={`relative h-6 w-11 rounded-full transition-colors ${props.checked ? "bg-accent" : "bg-border"}`}
+    >
+      <span
+        className={`absolute top-0.5 size-5 rounded-full bg-white transition-[left] ${props.checked ? "left-[22px]" : "left-0.5"}`}
+      />
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------- 媒体库文件夹
+
+function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir: () => void }): React.JSX.Element {
+  const { dirs, scanning, onAddDir } = props;
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Section
+      title="媒体库文件夹"
+      action={
+        <button
+          type="button"
+          onClick={onAddDir}
+          className="flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-white hover:brightness-110"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          添加目录
+        </button>
+      }
+    >
+      {dirs.length === 0 && <p className="text-ink-dim">还没有加入任何文件夹。</p>}
+      {dirs.map((dir) => (
+        <div key={dir.id} className="flex items-center gap-3">
+          <span className={`size-2 shrink-0 rounded-full ${dir.online ? "bg-online" : "bg-marker"}`} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate" title={dir.path}>
+              {dir.volumeLabel} · {dir.path}
+            </div>
+            <div className="text-xs text-ink-dim">
+              {dir.kind === "manga" ? "漫画" : "视频"} · {dir.itemCount} 部
+              {dir.missingCount > 0 && <span className="text-marker"> · {dir.missingCount} 部找不到文件</span>}
+              {" · "}上次扫描 {formatDate(dir.lastScanAt)}
+              {!dir.online && <span className="text-marker"> · 离线，可以照常浏览，打开文件时才需要连接</span>}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={scanning || !dir.online}
+            onClick={() => api.rescanLibraryDir(dir.id).catch((e: unknown) => setError(errorText(e)))}
+            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs enabled:hover:bg-control disabled:opacity-40"
+          >
+            <RefreshCw className={`size-3.5 ${dir.scanning ? "animate-spin" : ""}`} aria-hidden="true" />
+            {dir.scanning ? "扫描中" : "重新扫描"}
+          </button>
+        </div>
+      ))}
+      {error && <p className="text-accent-hover">{error}</p>}
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------- 显示
+
+function DisplaySection(): React.JSX.Element {
+  const [home, setHome] = useSetting<HomePrefs>("home", DEFAULT_HOME);
+  return (
+    <Section title="显示">
+      <Row label="首页随机推荐数量">
+        <Segmented
+          options={[
+            [5, "5 部"],
+            [10, "10 部"],
+          ]}
+          value={home.randomCount}
+          onChange={(n) => setHome({ randomCount: n })}
+        />
+      </Row>
+      <Row label="首页显示「继续阅读」" hint="读到一半的漫画显示在首页最上面">
+        <Toggle label="首页显示继续阅读" checked={home.showContinue} onChange={(v) => setHome({ showContinue: v })} />
+      </Row>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------- 阅读器
+
+function ReaderSection(): React.JSX.Element {
+  const [reader, setReader] = useReaderPrefs();
+  const select = "h-9 rounded-lg border border-border bg-control px-2.5 text-[13px] outline-none";
+  return (
+    <Section title="漫画阅读器">
+      <Row label="阅读模式" hint="在阅读器顶栏也能切换，会记住上次用的">
+        <Segmented options={MODES} value={reader.mode} onChange={(mode) => setReader({ mode })} />
+      </Row>
+      <Row label="缩放方式">
+        <Segmented options={FITS} value={reader.fit} onChange={(fit) => setReader({ fit })} />
+      </Row>
+      <Row label="默认阅读方向" hint="在阅读器里切换过方向的漫画会各自记住，不受这里影响">
+        <Segmented options={DIRS} value={reader.defaultDirection} onChange={(defaultDirection) => setReader({ defaultDirection })} />
+      </Row>
+      <Row label="点画面翻页" hint="点画面左半边 / 右半边翻页（跟着阅读方向）">
+        <Segmented<ClickZones>
+          options={[
+            ["halves", "左半边 / 右半边"],
+            ["off", "关闭"],
+          ]}
+          value={reader.clickZones}
+          onChange={(clickZones) => setReader({ clickZones })}
+        />
+      </Row>
+      <Row label="工具栏收起延迟" hint="鼠标离开阅读器的顶栏 / 底栏后，过几秒才收起">
+        <select
+          value={reader.hideDelay}
+          onChange={(e) => setReader({ hideDelay: Number(e.target.value) })}
+          aria-label="工具栏收起延迟"
+          className={select}
+        >
+          {HIDE_DELAYS.map((n) => (
+            <option key={n} value={n}>
+              {hideDelayLabel(n)}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="预载接下来几页" hint="HDD 比较慢时多预载几页，翻页就不用等">
+        <select
+          value={reader.preload}
+          onChange={(e) => setReader({ preload: Number(e.target.value) })}
+          aria-label="预载页数"
+          className={select}
+        >
+          {[0, 1, 2, 3, 5].map((n) => (
+            <option key={n} value={n}>
+              {n === 0 ? "不预载" : `${n} 页`}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="捲动快捷键一次捲多少" hint="放大后、适合宽度或条漫时用">
+        <select
+          value={reader.scrollStep}
+          onChange={(e) => setReader({ scrollStep: Number(e.target.value) })}
+          aria-label="捲动距离"
+          className={select}
+        >
+          {[0.3, 0.6, 0.9].map((n) => (
+            <option key={n} value={n}>
+              画面的 {Math.round(n * 100)}%
+            </option>
+          ))}
+        </select>
+      </Row>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------- 快捷键
+
+function KeysSection(): React.JSX.Element {
+  const [keyMap, setKeyMap] = useKeyMap();
+  /** 正在等哪个动作的新按键 */
+  const [recording, setRecording] = useState<ActionId | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // 录键：下一个按下的键就是新的快捷键（用 capture，抢在其他快捷键之前）
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (event: KeyboardEvent): void => {
+      const name = keyName(event);
+      if (!name) return; // 只按了 Shift 之类的修饰键：继续等
+      event.preventDefault();
+      event.stopPropagation();
+      setKeyMap(assignKey(keyMap, recording, name, setNotice));
+      setRecording(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording, keyMap, setKeyMap]);
+
+  const remove = (action: ActionId, name: string): void =>
+    setKeyMap({ [action]: (keyMap[action] ?? []).filter((k) => k !== name) });
+
+  return (
+    <Section
+      title="快捷键"
+      action={
+        <button
+          type="button"
+          onClick={() => {
+            setKeyMap(DEFAULT_KEYS);
+            setNotice("已经全部恢复成默认按键");
+          }}
+          className="flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] hover:bg-control"
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+          全部恢复默认
+        </button>
+      }
+    >
+      <p className="text-xs text-ink-dim">
+        每个动作最多 {MAX_KEYS} 个按键。点「＋」后按下想用的键；那个键如果已经给了别的动作，会从那边移过来。
+        焦点在输入框里时快捷键全部停用。视频的快捷键在 M3 加。
+      </p>
+      {notice && <p className="rounded-lg bg-selected px-3 py-2 text-[13px] text-accent-hover">{notice}</p>}
+      {ACTION_GROUPS.map((group) => (
+        <div key={group.title}>
+          <h3 className="mb-2 text-[13px] font-semibold text-ink-dim">{group.title}</h3>
+          <div className="divide-y divide-control rounded-lg border border-control">
+            {group.actions.map((action) => {
+              const keys = keyMap[action.id] ?? [];
+              const isDefault = sameKeys(keys, action.defaults);
+              return (
+                <div key={action.id} className="flex items-center gap-4 px-3.5 py-2.5">
+                  <div className="w-44 shrink-0">
+                    <div className="text-[13px]">{action.label}</div>
+                    {action.hint && <div className="text-[11px] text-ink-dim">{action.hint}</div>}
+                  </div>
+                  <div className="flex flex-1 flex-wrap items-center gap-1.5">
+                    {keys.map((name) => (
+                      <span
+                        key={name}
+                        className="flex items-center gap-1 rounded-md border border-[#5c2a36] bg-[#3d1f27] py-0.5 pr-1 pl-2 font-mono text-xs text-accent-hover"
+                      >
+                        {keyLabel(name)}
+                        <button
+                          type="button"
+                          onClick={() => remove(action.id, name)}
+                          aria-label={`移除 ${keyLabel(name)}`}
+                          className="rounded p-0.5 hover:bg-selected"
+                        >
+                          <X className="size-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                    {keys.length === 0 && <span className="text-xs text-ink-dim">没有按键</span>}
+                    {recording === action.id ? (
+                      <span className="flex items-center gap-2 text-xs text-marker">
+                        <Keyboard className="size-3.5" aria-hidden="true" />
+                        请按下按键…
+                        <button type="button" onClick={() => setRecording(null)} className="text-ink-dim underline">
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotice(null);
+                          setRecording(action.id);
+                        }}
+                        aria-label={`给「${action.label}」加按键`}
+                        className="rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-ink-dim hover:text-ink"
+                      >
+                        ＋
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isDefault}
+                    onClick={() => setKeyMap({ [action.id]: action.defaults })}
+                    title={`恢复默认：${action.defaults.map(keyLabel).join(" / ")}`}
+                    className="text-xs text-ink-dim enabled:hover:text-ink disabled:opacity-0"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+function sameKeys(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((k, i) => k === b[i]);
+}
+
+/**
+ * 把 `name` 给 `action`：
+ * - 别的动作已经用了这个键 → 从那边拿掉（一个键只能做一件事）
+ * - 这个动作已经满了 → 替换掉最后一个
+ */
+function assignKey(map: KeyMap, action: ActionId, name: string, notify: (text: string) => void): Partial<KeyMap> {
+  const patch: Partial<KeyMap> = {};
+  for (const other of ALL_ACTIONS) {
+    if (other.id !== action && (map[other.id] ?? []).includes(name)) {
+      patch[other.id] = (map[other.id] ?? []).filter((k) => k !== name);
+      notify(`「${keyLabel(name)}」原本是「${other.label}」的按键，已经移过来了`);
+    }
+  }
+  const current = (map[action] ?? []).filter((k) => k !== name);
+  patch[action] = current.length >= MAX_KEYS ? [...current.slice(0, MAX_KEYS - 1), name] : [...current, name];
+  return patch;
+}
+
+// ---------------------------------------------------------------- 程序信息
+
+function InfoSection(): React.JSX.Element {
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  useEffect(() => {
+    api.getAppInfo().then(setInfo, console.error);
+  }, []);
+  if (!info) return <Section title="程序信息">载入中…</Section>;
+  const rows: [string, string | null, string?][] = [
+    ["版本", info.version],
+    ["资料目录", info.dataDir, "数据库和缩略图都在这里（本机 SSD），硬盘拔掉也能浏览"],
+    ["ffmpeg", info.ffmpeg, "截视频缩略图"],
+    ["ffprobe", info.ffprobe, "读视频时长、分辨率"],
+    ["mpv", info.mpv, "外部播放器"],
+  ];
+  return (
+    <Section title="程序信息">
+      <dl className="grid grid-cols-[96px_1fr] gap-x-4 gap-y-2.5 text-[13px]">
+        {rows.map(([label, value, hint]) => (
+          <div key={label} className="contents">
+            <dt className="text-ink-dim">{label}</dt>
+            <dd className="min-w-0 break-all">
+              {value ?? <span className="text-marker">找不到（请装到 G:\Programming 或加进 PATH）</span>}
+              {hint && <div className="text-xs text-ink-dim">{hint}</div>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}

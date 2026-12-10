@@ -108,6 +108,11 @@ impl MangaSource {
     pub fn read_page(&self, index: usize) -> AppResult<(Vec<u8>, &'static str)> {
         let names = self.list_pages()?;
         let name = names.get(index).ok_or_else(|| msg(format!("没有第 {} 页", index + 1)))?;
+        self.read_named(name)
+    }
+
+    /// 按名称读一页（页面列表已经有了的时候用，不用再列一次文件夹 / 压缩包）
+    pub fn read_named(&self, name: &str) -> AppResult<(Vec<u8>, &'static str)> {
         let bytes = match self {
             Self::Folder(dir) => std::fs::read(dir.join(name))?,
             Self::Archive(file) => {

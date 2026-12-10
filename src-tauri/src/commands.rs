@@ -223,10 +223,16 @@ pub struct ItemDetail {
     path: String,
     size: i64,
     fingerprint: String,
+    /// 显示用的位置：`SPA60 : /Seed/漫画/作品`
+    location: String,
     codec: Option<String>,
     playable_inline: Option<bool>,
     added_at: i64,
+    last_opened_at: Option<i64>,
     open_count: i64,
+    rating: Option<i64>,
+    /// 这部漫画自己的阅读方向：rtl / ltr；None = 没设过，跟着阅读器设置里的默认方向
+    direction: Option<String>,
 }
 
 #[tauri::command]
@@ -240,14 +246,21 @@ pub async fn get_item(state: State<'_, AppState>, id: i64) -> AppResult<ItemDeta
     // ……再拿详情页才要的
     conn.query_row(
         "SELECT i.volume_id, v.last_mount_path, i.rel_path, i.size, i.fingerprint, i.added_at, i.open_count,
-                vi.codec, vi.playable_inline
-         FROM item i JOIN volume v ON v.id = i.volume_id LEFT JOIN item_video vi ON vi.item_id = i.id WHERE i.id = ?1",
+                vi.codec, vi.playable_inline, v.label, i.last_opened_at, i.rating, m.direction
+         FROM item i JOIN volume v ON v.id = i.volume_id
+         LEFT JOIN item_video vi ON vi.item_id = i.id LEFT JOIN item_manga m ON m.item_id = i.id
+         WHERE i.id = ?1",
         [id],
         |r| {
             let root = mounts.get(&r.get::<_, i64>(0)?).cloned().unwrap_or_else(|| PathBuf::from(r.get::<_, String>(1).unwrap_or_default()));
+            let rel: String = r.get(2)?;
             Ok(ItemDetail {
                 summary,
-                path: volume::join(&root, &r.get::<_, String>(2)?).to_string_lossy().into_owned(),
+                path: volume::join(&root, &rel).to_string_lossy().into_owned(),
+                location: format!("{} : /{rel}", r.get::<_, String>(9)?),
+                last_opened_at: r.get(10)?,
+                rating: r.get(11)?,
+                direction: r.get(12)?,
                 size: r.get(3)?,
                 fingerprint: r.get(4)?,
                 added_at: r.get(5)?,
@@ -282,5 +295,156 @@ pub async fn open_external(state: State<'_, AppState>, id: i64, start_s: Option<
         cmd.arg(format!("--start={s:.1}"));
     }
     cmd.arg(path).spawn()?;
+    Ok(())
+}
+
+// ============================== 首页：继续阅读、随机推荐 ==============================
+
+/// 继续阅读：读到一半（不是第 1 页、也还没读完）的漫画，最近读的在前
+#[tauri::command]
+pub async fn continue_items(state: State<'_, AppState>, kind: String, limit: u32) -> AppResult<Vec<ItemSummary>> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    // 视频的「继续观看」在 M3 加
+    let sql = format!(
+        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL
+           AND m.read_page > 1 AND m.read_page < m.page_count
+         ORDER BY i.last_opened_at DESC LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let items = stmt.query_map((&kind, limit.min(50)), |r| summary_from_row(r, &mounts))?.collect::<Result<_, _>>()?;
+    Ok(items)
+}
+
+/// 随机推荐：**优先挑从没打开过的**（交接说明的统计页：「随机推荐优先从这里挑」），不够再从其余的补。
+/// `exclude`：不要抽到这些（5 部加到 10 部时，前 5 部已经在画面上了，只补抽后面 5 部）
+#[tauri::command]
+pub async fn random_items(
+    state: State<'_, AppState>,
+    kind: String,
+    count: u32,
+    exclude: Option<Vec<i64>>,
+) -> AppResult<Vec<ItemSummary>> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    // 排除的 id 用 JSON 阵列传进去，SQL 里用 json_each 展开 —— 不用自己拼一串 ?,?,?
+    let exclude = serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+    let sql = format!(
+        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL
+           AND i.id NOT IN (SELECT value FROM json_each(?3))
+         ORDER BY i.open_count > 0, random() LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let items =
+        stmt.query_map((&kind, count.min(50), &exclude), |r| summary_from_row(r, &mounts))?.collect::<Result<_, _>>()?;
+    Ok(items)
+}
+
+// ============================== 漫画：进度、方向、评分 ==============================
+
+/// 记下读到第几页（从 1 开始）。阅读器翻页后过一会儿自动调用
+#[tauri::command]
+pub async fn save_read_progress(state: State<'_, AppState>, id: i64, page: i64) -> AppResult<()> {
+    state.conn()?.execute(
+        "UPDATE item_manga SET read_page = max(1, min(?1, page_count)) WHERE item_id = ?2",
+        (page, id),
+    )?;
+    Ok(())
+}
+
+/// 这部漫画的阅读方向（在阅读器里切换时调用；没切换过的跟着默认方向）
+#[tauri::command]
+pub async fn set_manga_direction(state: State<'_, AppState>, id: i64, direction: String) -> AppResult<()> {
+    if direction != "rtl" && direction != "ltr" {
+        return Err(msg("阅读方向只能是 rtl 或 ltr"));
+    }
+    state.conn()?.execute("UPDATE item_manga SET direction = ?1 WHERE item_id = ?2", (&direction, id))?;
+    Ok(())
+}
+
+/// 我的评分：1–5 星，None = 清除
+#[tauri::command]
+pub async fn set_rating(state: State<'_, AppState>, id: i64, rating: Option<i64>) -> AppResult<()> {
+    if rating.is_some_and(|r| !(1..=5).contains(&r)) {
+        return Err(msg("评分是 1 到 5 星"));
+    }
+    state.conn()?.execute("UPDATE item SET rating = ?1 WHERE id = ?2", (rating, id))?;
+    Ok(())
+}
+
+/// 在资源管理器里打开所在的文件夹，并选中这个作品
+#[tauri::command]
+pub async fn show_in_folder(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    let path = crate::protocol::item_path(&state, id)?.1;
+    // `explorer /select,<路径>`：路径要和 /select, 连在同一个参数里
+    let mut arg = std::ffi::OsString::from("/select,");
+    arg.push(&path);
+    std::process::Command::new("explorer").arg(arg).spawn()?;
+    Ok(())
+}
+
+// ============================== 设置 ==============================
+
+/// 前端能存的设置。只收这几个键，内容由前端自己决定（JSON）
+const SETTING_KEYS: &[&str] = &[
+    "reader", // 阅读器：单页 / 双页 / 条漫、缩放方式、倍率、预载、点击翻页区域
+    "home",   // 首页：随机推荐几部、要不要显示继续阅读
+    "keys",   // 快捷键：{ 动作: [按键, …] }（见前端 src/keys.ts）
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    version: String,
+    data_dir: String,
+    db_file: String,
+    thumbs_dir: String,
+    /// 找不到就是 None（设置页显示「找不到」）
+    ffmpeg: Option<String>,
+    ffprobe: Option<String>,
+    mpv: Option<String>,
+}
+
+/// 设置页的「程序信息」：版本、资料放在哪、外部程序找到了没有
+#[tauri::command]
+pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppInfo> {
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    Ok(AppInfo {
+        version: app.package_info().version.to_string(),
+        data_dir: text(&state.paths.data_dir),
+        db_file: text(&state.paths.db_file),
+        thumbs_dir: text(&state.paths.thumbs_dir),
+        ffmpeg: state.tools.ffmpeg.as_deref().map(text),
+        ffprobe: state.tools.ffprobe.as_deref().map(text),
+        mpv: state.tools.mpv.as_deref().map(text),
+    })
+}
+
+/// 全部设置：{ 键: 值 }
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> AppResult<serde_json::Map<String, serde_json::Value>> {
+    let conn = state.conn()?;
+    let mut stmt = conn.prepare("SELECT key, value_json FROM setting")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = serde_json::Map::new();
+    for row in rows {
+        let (key, json) = row?;
+        // 存坏了的就当没存过，不让整个设置读不出来
+        if let Ok(value) = serde_json::from_str(&json) {
+            out.insert(key, value);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn set_setting(state: State<'_, AppState>, key: String, value: serde_json::Value) -> AppResult<()> {
+    if !SETTING_KEYS.contains(&key.as_str()) {
+        return Err(msg(format!("不认识的设置：{key}")));
+    }
+    state.conn()?.execute(
+        "INSERT INTO setting (key, value_json) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json",
+        (&key, value.to_string()),
+    )?;
     Ok(())
 }

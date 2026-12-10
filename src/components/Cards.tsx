@@ -93,3 +93,62 @@ export function VideoCard(props: { item: ItemSummary; onOpen: () => void }): Rea
     </button>
   );
 }
+
+/** 封面（没有缩略图时显示图标）。给几种卡片共用 */
+function Cover(props: { item: ItemSummary; className?: string }): React.JSX.Element {
+  const { item, className = "" } = props;
+  const Icon = item.kind === "manga" ? BookOpen : Film;
+  return (
+    <span className={`relative block overflow-hidden bg-control ${item.online ? "" : "opacity-60"} ${className}`}>
+      {item.hasThumb ? (
+        <img src={media.thumb(item.id)} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+      ) : (
+        <Icon className="absolute top-1/2 left-1/2 size-8 -translate-1/2 text-white/20" aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
+/** 随机推荐的卡片：封面在上、标题在下（设计稿 Main.dc.html 的「随机推荐」） */
+export function PickCard(props: { item: ItemSummary; onOpen: () => void }): React.JSX.Element {
+  const { item, onOpen } = props;
+  const isManga = item.kind === "manga";
+  return (
+    <button type="button" onClick={onOpen} title={item.title} className="group flex min-w-0 flex-col gap-1.5 text-left">
+      <span className="relative block">
+        <Cover item={item} className={`${isManga ? "aspect-[2/3]" : "aspect-video"} rounded-md`} />
+        <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">
+          {isManga ? `${item.pageCount ?? "?"}P` : formatDuration(item.durationS)}
+        </span>
+        {!item.online && <OfflineBadge item={item} />}
+      </span>
+      <span className="mt-0.5 truncate text-sm font-semibold group-hover:text-accent-hover">{item.title}</span>
+    </button>
+  );
+}
+
+/** 继续阅读的卡片：小封面 + 标题 + 进度条 + 第几页（设计稿 Main.dc.html 的「继续阅读」） */
+export function ContinueCard(props: { item: ItemSummary; onOpen: () => void }): React.JSX.Element {
+  const { item, onOpen } = props;
+  const page = item.readPage ?? 1;
+  const total = item.pageCount ?? 1;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={item.title}
+      className="flex items-center gap-3 rounded-[10px] border border-control bg-panel p-2.5 text-left hover:border-border"
+    >
+      <Cover item={item} className="h-[90px] w-[60px] shrink-0 rounded" />
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="truncate font-semibold">{item.title}</span>
+        <span className="h-1 rounded-sm bg-border">
+          <span className="block h-1 rounded-sm bg-accent" style={{ width: `${(page / total) * 100}%` }} />
+        </span>
+        <span className="text-xs text-ink-dim">
+          第 {page} / {total} 页{item.online ? "" : ` · ${item.missing ? "找不到文件" : `请接上「${item.volumeLabel}」`}`}
+        </span>
+      </span>
+    </button>
+  );
+}

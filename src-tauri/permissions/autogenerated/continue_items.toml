@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-continue-items"
+description = "Enables the continue_items command without any pre-configured scope."
+commands.allow = ["continue_items"]
+
+[[permission]]
+identifier = "deny-continue-items"
+description = "Denies the continue_items command without any pre-configured scope."
+commands.deny = ["continue_items"]

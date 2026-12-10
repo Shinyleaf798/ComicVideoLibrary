@@ -3,6 +3,7 @@ import { FolderOpen, RefreshCw } from "lucide-react";
 import { api, errorText, type Kind, type LibraryDir } from "../api";
 import { formatDate } from "../format";
 import Modal from "./Modal";
+import Segmented from "./Segmented";
 
 /**
  * 媒体库目录：加新目录（选文件夹 + 类型）、看已有目录的在线状态、重新扫描。
@@ -38,16 +39,6 @@ export default function LibraryDialog(props: {
     }
   };
 
-  const kindButton = (value: Kind, label: string): React.JSX.Element => (
-    <button
-      type="button"
-      onClick={() => setKind(value)}
-      aria-pressed={kind === value}
-      className={`rounded-md px-4 py-2 ${kind === value ? "bg-border text-ink" : "text-ink-dim hover:text-ink"}`}
-    >
-      {label}
-    </button>
-  );
 
   return (
     <Modal label="媒体库目录" onClose={onClose}>
@@ -69,10 +60,15 @@ export default function LibraryDialog(props: {
           </div>
           <div className="flex items-center gap-3">
             <span className="text-ink-dim">里面放的是</span>
-            <div className="flex gap-0.5 rounded-lg bg-control p-1">
-              {kindButton("manga", "漫画")}
-              {kindButton("video", "视频")}
-            </div>
+            <Segmented
+              label="类型"
+              options={[
+                ["manga", "漫画"],
+                ["video", "视频"],
+              ]}
+              value={kind}
+              onChange={setKind}
+            />
           </div>
           <p className="text-xs leading-relaxed text-ink-dim">
             漫画：每个直接放着图片的文件夹、每个 zip / cbz 算一部。视频：mp4、mkv、webm 等。

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-manga-direction"
+description = "Enables the set_manga_direction command without any pre-configured scope."
+commands.allow = ["set_manga_direction"]
+
+[[permission]]
+identifier = "deny-set-manga-direction"
+description = "Denies the set_manga_direction command without any pre-configured scope."
+commands.deny = ["set_manga_direction"]

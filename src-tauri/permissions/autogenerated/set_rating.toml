@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-rating"
+description = "Enables the set_rating command without any pre-configured scope."
+commands.allow = ["set_rating"]
+
+[[permission]]
+identifier = "deny-set-rating"
+description = "Denies the set_rating command without any pre-configured scope."
+commands.deny = ["set_rating"]
