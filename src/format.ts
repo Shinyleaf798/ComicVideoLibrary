@@ -10,6 +10,17 @@ export function formatDuration(seconds: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
+/**
+ * 把使用者输入的时间变成秒：`1:02:03`、`4:05`、`75`、`75.5` 都行。看不懂回传 null。
+ */
+export function parseTime(text: string): number | null {
+  const parts = text.trim().split(":");
+  if (parts.length === 0 || parts.length > 3 || parts.some((p) => p.trim() === "" || Number.isNaN(Number(p)))) {
+    return null;
+  }
+  return parts.reduce((total, part) => total * 60 + Number(part), 0);
+}
+
 /** 分辨率标签：按短边算，竖屏视频也对 */
 export function resolutionLabel(width: number | null, height: number | null): string | null {
   if (!width || !height) return null;

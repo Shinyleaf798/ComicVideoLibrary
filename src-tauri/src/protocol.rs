@@ -6,6 +6,8 @@
 //! | `item/{id}/page/{n}` | 漫画第 n 页（从 1 开始），文件夹或压缩包都行 |
 //! | `item/{id}/pagethumb/{n}` | 第 n 页的小缩略图（详情页「全部页面」用，第一次要时才生成） |
 //! | `item/{id}/video` | 视频文件，**支持 HTTP Range** |
+//! | `sprite/{id}` | 视频悬停预览的雪碧图（12 帧横排）；没有就当场做（硬盘要接着） |
+//! | `marker/{id}` | 时间标记的截图 |
 //!
 //! 安全：网址里只有作品的 id，真正的路径从数据库查 —— 网页没办法借这个协议去读任意文件。
 //!
@@ -48,6 +50,8 @@ pub fn handle(app: &AppHandle, request: &Request<Vec<u8>>) -> Resp {
     let state = app.state::<AppState>();
     let result = match parts.as_slice() {
         ["thumb", id] => thumb(&state, id),
+        ["sprite", id] => sprite(&state, id),
+        ["marker", id] => marker(&state, id),
         ["item", id, "page", n] => page(&state, id, n, false),
         ["item", id, "pagethumb", n] => page(&state, id, n, true),
         ["item", id, "video"] => {
@@ -136,6 +140,33 @@ fn page(state: &AppState, id: &str, n: &str, thumb: bool) -> AppResult<Resp> {
     }
     media::make_image_thumb(&body, &thumb_file, media::PAGE_THUMB_W)?;
     Ok(bytes("image/jpeg", std::fs::read(&thumb_file)?, "max-age=86400"))
+}
+
+/// 悬停预览：做过就直接给（硬盘没接也行）；没做过就当场做（要几秒，只有第一次）
+fn sprite(state: &AppState, id: &str) -> AppResult<Resp> {
+    let id = parse_id(id)?;
+    let (fingerprint, duration): (String, Option<f64>) = state
+        .conn()?
+        .query_row(
+            "SELECT i.fingerprint, v.duration_s FROM item i JOIN item_video v ON v.item_id = i.id WHERE i.id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| msg("找不到这个视频"))?;
+    let out = media::sprite_path(&state.paths.thumbs_dir, &fingerprint);
+    if !out.is_file() {
+        let ffmpeg = state.tools.ffmpeg.as_ref().ok_or_else(|| msg("找不到 ffmpeg"))?;
+        let duration = duration.ok_or_else(|| msg("不知道视频多长"))?;
+        let (_, path, _) = item_path(state, id)?;
+        media::make_sprite(ffmpeg, &path, duration, &out)?;
+    }
+    Ok(bytes("image/jpeg", std::fs::read(&out)?, "max-age=86400"))
+}
+
+fn marker(state: &AppState, id: &str) -> AppResult<Resp> {
+    let body = std::fs::read(media::marker_thumb_path(&state.paths.thumbs_dir, parse_id(id)?))?;
+    // 标记改了时间会重新截图，同一个网址内容会变，所以不让 WebView 长期缓存
+    Ok(bytes("image/jpeg", body, "no-cache"))
 }
 
 fn video_mime(format: &str) -> &'static str {

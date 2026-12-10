@@ -23,6 +23,12 @@
     "allow-show-in-folder",
     "allow-get-settings",
     "allow-set-setting",
-    "allow-get-app-info"
+    "allow-get-app-info",
+    "allow-save-watch-progress",
+    "allow-related-items",
+    "allow-list-markers",
+    "allow-add-marker",
+    "allow-update-marker",
+    "allow-delete-marker"
   ]
 }

@@ -1,12 +1,13 @@
 /**
  * 可以自己设定的快捷键。
  *
- * - 每个「动作」可以绑最多 2 个键（例如「左边翻页」= ← 或 A）
+ * - 每个「动作」可以绑最多 4 个键（例如「左边翻页」= ← 或 A）
  * - 存在设置的 `keys` 里：{ 动作: ["ArrowLeft", "A"] }；没存过的动作用默认值
- * - 一个键只能属于一个动作：设定时如果别的动作已经用了，会从那边拿掉
+ * - 动作分组（漫画阅读器 / 视频播放器）。**同一组里**一个键只能属于一个动作，设定时会从别的动作拿掉；
+ *   不同组可以用同一个键（← 在阅读器是翻页、在播放器是后退），因为两边不会同时开着
  * - 焦点在输入框里时全部停用（交接说明的快捷键规则），由 `typingIn` 判断
  *
- * 以后视频（M3）的快捷键也加在 ACTIONS 里，设置页会自动列出来。
+ * 新功能要快捷键就加在 ACTION_GROUPS 里，设置页会自动列出来。
  */
 import { useSetting } from "./settings";
 
@@ -20,7 +21,17 @@ export type ActionId =
   | "zoomIn"
   | "zoomOut"
   | "fullscreen"
-  | "close";
+  | "close"
+  | "videoBack"
+  | "videoForward"
+  | "videoPlay"
+  | "videoMarker"
+  | "videoFullscreen"
+  | "videoVolumeUp"
+  | "videoVolumeDown";
+
+/** 快捷键在哪里生效 */
+export type KeyScope = "reader" | "video";
 
 export interface ActionInfo {
   id: ActionId;
@@ -30,11 +41,12 @@ export interface ActionInfo {
   defaults: string[];
 }
 
-/** 一个键最多绑几个 */
-export const MAX_KEYS = 2;
+/** 一个动作最多绑几个键（满了「＋」就停用，不会覆盖原有的） */
+export const MAX_KEYS = 4;
 
-export const ACTION_GROUPS: { title: string; actions: ActionInfo[] }[] = [
+export const ACTION_GROUPS: { scope: KeyScope; title: string; actions: ActionInfo[] }[] = [
   {
+    scope: "reader",
     title: "漫画阅读器",
     actions: [
       { id: "pageLeft", label: "左边翻页", hint: "右→左时是下一页，左→右时是上一页", defaults: ["ArrowLeft", "A"] },
@@ -49,7 +61,25 @@ export const ACTION_GROUPS: { title: string; actions: ActionInfo[] }[] = [
       { id: "close", label: "关闭阅读器", hint: "全屏时先退出全屏", defaults: ["Escape"] },
     ],
   },
+  {
+    scope: "video",
+    title: "视频播放器",
+    actions: [
+      { id: "videoBack", label: "后退", hint: "每次几秒在视频页设定", defaults: ["ArrowLeft", "A"] },
+      { id: "videoForward", label: "快进", defaults: ["ArrowRight", "D"] },
+      { id: "videoPlay", label: "播放 / 暂停", defaults: ["Space", "K"] },
+      { id: "videoMarker", label: "在当前时间添加标记", defaults: ["M"] },
+      { id: "videoFullscreen", label: "全屏", defaults: ["F"] },
+      { id: "videoVolumeUp", label: "音量 +", defaults: ["ArrowUp"] },
+      { id: "videoVolumeDown", label: "音量 −", defaults: ["ArrowDown"] },
+    ],
+  },
 ];
+
+/** 每个动作属于哪一组 */
+export const SCOPE_OF = Object.fromEntries(
+  ACTION_GROUPS.flatMap((g) => g.actions.map((a) => [a.id, g.scope])),
+) as Record<ActionId, KeyScope>;
 
 export const ALL_ACTIONS: ActionInfo[] = ACTION_GROUPS.flatMap((g) => g.actions);
 
@@ -105,10 +135,10 @@ export function useKeyMap(): [KeyMap, (map: Partial<KeyMap>) => void] {
   return [map, setMap];
 }
 
-/** 这个按键名称对应哪个动作（没有就是 null） */
-export function actionFor(map: KeyMap, name: string): ActionId | null {
+/** 在 `scope` 这一组里，这个按键名称对应哪个动作（没有就是 null） */
+export function actionFor(map: KeyMap, name: string, scope: KeyScope): ActionId | null {
   for (const action of ALL_ACTIONS) {
-    if ((map[action.id] ?? []).includes(name)) return action.id;
+    if (SCOPE_OF[action.id] === scope && (map[action.id] ?? []).includes(name)) return action.id;
   }
   return null;
 }

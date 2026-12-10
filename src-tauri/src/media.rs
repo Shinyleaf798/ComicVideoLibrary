@@ -92,6 +92,78 @@ pub fn grab_frame(ffmpeg: &Path, file: &Path, at_s: f64, out: &Path) -> AppResul
     }
 }
 
+// ---------------------------------------------------------------- 悬停预览（雪碧图）
+
+/// 悬停预览截几帧
+pub const SPRITE_FRAMES: u32 = 12;
+/// 每一帧的大小（16:9；直的视频会在左右补黑边）
+pub const SPRITE_TILE_W: u32 = 320;
+pub const SPRITE_TILE_H: u32 = 180;
+
+/// 雪碧图放哪里：`thumbs/sprites/<指纹>.jpg`
+pub fn sprite_path(thumbs_dir: &Path, fingerprint: &str) -> PathBuf {
+    thumbs_dir.join("sprites").join(format!("{fingerprint}.jpg"))
+}
+
+/// 时间标记的截图：`thumbs/markers/<标记 id>.jpg`
+pub fn marker_thumb_path(thumbs_dir: &Path, marker_id: i64) -> PathBuf {
+    thumbs_dir.join("markers").join(format!("{marker_id}.jpg"))
+}
+
+/// ffmpeg 在 `at_s` 秒截一帧，缩成 W×H（补黑边），直接从 stdout 拿回 JPEG（不经过暂存文件）
+fn grab_tile(ffmpeg: &Path, file: &Path, at_s: f64) -> AppResult<image::DynamicImage> {
+    let filter = format!(
+        "scale={SPRITE_TILE_W}:{SPRITE_TILE_H}:force_original_aspect_ratio=decrease,pad={SPRITE_TILE_W}:{SPRITE_TILE_H}:(ow-iw)/2:(oh-ih)/2"
+    );
+    let output = quiet_command(ffmpeg)
+        .args(["-v", "error", "-ss", &format!("{at_s:.2}"), "-i"])
+        .arg(file)
+        .args(["-frames:v", "1", "-vf", &filter, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "-"])
+        .output()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return Err(msg("ffmpeg 截图失败"));
+    }
+    Ok(image::load_from_memory(&output.stdout)?)
+}
+
+/// 做悬停预览用的雪碧图：在 1/24、3/24、5/24……的位置各截一帧，横着拼成一长条（12 × 320 = 3840 宽）。
+///
+/// 为什么不用 ffmpeg 的 `fps` + `tile` 一次做完：那样要把整个视频从头解码到尾，
+/// 在 HDD 上一部长片要好几分钟。分 12 次「先跳到位置再截」，每次只解码一点点。
+/// 某一帧截失败就留黑的，不影响其他帧。先写到暂存文件再改名，别人不会读到写一半的图。
+pub fn make_sprite(ffmpeg: &Path, file: &Path, duration_s: f64, out: &Path) -> AppResult<()> {
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut sheet = image::RgbImage::new(SPRITE_TILE_W * SPRITE_FRAMES, SPRITE_TILE_H);
+    let mut ok = 0;
+    for i in 0..SPRITE_FRAMES {
+        let at = duration_s * (i as f64 + 0.5) / SPRITE_FRAMES as f64;
+        if let Ok(tile) = grab_tile(ffmpeg, file, at) {
+            image::imageops::replace(&mut sheet, &tile.to_rgb8(), (i * SPRITE_TILE_W) as i64, 0);
+            ok += 1;
+        }
+    }
+    if ok == 0 {
+        return Err(msg("一帧都截不出来"));
+    }
+    let tmp = out.with_extension("tmp");
+    {
+        let file = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        image::DynamicImage::ImageRgb8(sheet).write_with_encoder(JpegEncoder::new_with_quality(file, 75))?;
+    }
+    std::fs::rename(&tmp, out)?;
+    Ok(())
+}
+
+/// 时间标记的截图（和视频缩略图一样大）
+pub fn make_marker_thumb(ffmpeg: &Path, file: &Path, at_s: f64, out: &Path) -> AppResult<()> {
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    grab_frame(ffmpeg, file, at_s, out)
+}
+
 /// WebView2（Chromium）内置播放器能不能直接放。
 /// HEVC 要看电脑有没有装 HEVC 扩展和硬件解码，不保险，先当成放不了（会提示用 mpv）。
 pub fn playable_inline(format: &str, codec: Option<&str>) -> bool {

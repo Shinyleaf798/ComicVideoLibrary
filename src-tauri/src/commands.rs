@@ -149,6 +149,8 @@ pub struct ItemSummary {
     duration_s: Option<f64>,
     width: Option<i64>,
     height: Option<i64>,
+    /// 视频看到第几秒
+    watched_s: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -163,7 +165,7 @@ pub struct ItemPage {
 const ITEM_SELECT: &str = "
     SELECT i.id, i.kind, COALESCE((SELECT t.value FROM item_title t WHERE t.item_id = i.id AND t.lang = 'zh'), i.name) AS title,
            i.format, i.has_thumb, i.volume_id, i.missing_since IS NOT NULL, v.label,
-           m.page_count, m.read_page, vi.duration_s, vi.width, vi.height
+           m.page_count, m.read_page, vi.duration_s, vi.width, vi.height, vi.watched_s
     FROM item i
     JOIN volume v ON v.id = i.volume_id
     LEFT JOIN item_manga m ON m.item_id = i.id
@@ -185,6 +187,7 @@ fn summary_from_row(r: &rusqlite::Row, mounts: &Mounts) -> rusqlite::Result<Item
         duration_s: r.get(10)?,
         width: r.get(11)?,
         height: r.get(12)?,
+        watched_s: r.get(13)?,
     })
 }
 
@@ -300,15 +303,20 @@ pub async fn open_external(state: State<'_, AppState>, id: i64, start_s: Option<
 
 // ============================== 首页：继续阅读、随机推荐 ==============================
 
-/// 继续阅读：读到一半（不是第 1 页、也还没读完）的漫画，最近读的在前
+/// 继续阅读 / 继续观看：看到一半的，最近看的在前。
+/// - 漫画：不是第 1 页、也还没读完
+/// - 视频：看了 10 秒以上、还没看到最后 5%
 #[tauri::command]
 pub async fn continue_items(state: State<'_, AppState>, kind: String, limit: u32) -> AppResult<Vec<ItemSummary>> {
     let mounts = state.mounts();
     let conn = state.conn()?;
-    // 视频的「继续观看」在 M3 加
+    let halfway = if kind == "video" {
+        "vi.watched_s >= 10 AND (vi.duration_s IS NULL OR vi.watched_s < vi.duration_s * 0.95)"
+    } else {
+        "m.read_page > 1 AND m.read_page < m.page_count"
+    };
     let sql = format!(
-        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL
-           AND m.read_page > 1 AND m.read_page < m.page_count
+        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.missing_since IS NULL AND {halfway}
          ORDER BY i.last_opened_at DESC LIMIT ?2"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -390,6 +398,7 @@ const SETTING_KEYS: &[&str] = &[
     "reader", // 阅读器：单页 / 双页 / 条漫、缩放方式、倍率、预载、点击翻页区域
     "home",   // 首页：随机推荐几部、要不要显示继续阅读
     "keys",   // 快捷键：{ 动作: [按键, …] }（见前端 src/keys.ts）
+    "video",  // 视频：快进 / 后退步长、音量、时间标记列表要不要展开
 ];
 
 #[derive(Serialize)]
@@ -446,5 +455,149 @@ pub async fn set_setting(state: State<'_, AppState>, key: String, value: serde_j
         "INSERT INTO setting (key, value_json) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json",
         (&key, value.to_string()),
     )?;
+    Ok(())
+}
+
+// ============================== 视频：观看进度、相关视频 ==============================
+
+/// 记下看到第几秒（播放中每隔几秒、暂停、离开页面时调用）
+#[tauri::command]
+pub async fn save_watch_progress(state: State<'_, AppState>, id: i64, seconds: f64) -> AppResult<()> {
+    state.conn()?.execute("UPDATE item_video SET watched_s = max(0, ?1) WHERE item_id = ?2", (seconds, id))?;
+    Ok(())
+}
+
+/// 相关视频。交接说明要「按共同标签排序」，但标签在 M4 / M5 才有；
+/// 现在先给同一个文件夹里的其他视频（大多是同一个作者 / 系列）
+#[tauri::command]
+pub async fn related_items(state: State<'_, AppState>, id: i64, limit: u32) -> AppResult<Vec<ItemSummary>> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let (kind, volume_id, rel): (String, i64, String) = conn
+        .query_row("SELECT kind, volume_id, rel_path FROM item WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(|_| msg("找不到这个作品"))?;
+    // 所在文件夹（rel_path 去掉最后一段）
+    let folder = rel.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default();
+    let sql = format!(
+        "{ITEM_SELECT} WHERE i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
+           AND (?4 = '' OR substr(i.rel_path, 1, length(?4) + 1) = ?4 || '/')
+           -- 只要这一层，不要子文件夹里的：剩下的路径里不能再有 /
+           AND instr(CASE WHEN ?4 = '' THEN i.rel_path ELSE substr(i.rel_path, length(?4) + 2) END, '/') = 0
+         ORDER BY i.name COLLATE NOCASE LIMIT ?5"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let items = stmt
+        .query_map((&kind, volume_id, id, &folder, limit.min(50)), |r| summary_from_row(r, &mounts))?
+        .collect::<Result<_, _>>()?;
+    Ok(items)
+}
+
+// ============================== 视频：时间标记 ==============================
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    id: i64,
+    item_id: i64,
+    start_s: f64,
+    /// 有值 = 片段（进度条上整段高亮）；None = 单点
+    end_s: Option<f64>,
+    label: String,
+    has_thumb: bool,
+}
+
+fn check_range(start_s: f64, end_s: Option<f64>) -> AppResult<()> {
+    if !start_s.is_finite() || start_s < 0.0 {
+        return Err(msg("开始时间不对"));
+    }
+    if end_s.is_some_and(|e| !e.is_finite() || e <= start_s) {
+        return Err(msg("结束时间要比开始时间晚"));
+    }
+    Ok(())
+}
+
+/// 截标记的图（视频要在线、要有 ffmpeg）；截不到就算了，列表里显示时间就好
+fn grab_marker_thumb(state: &AppState, item_id: i64, marker_id: i64, at_s: f64) -> bool {
+    let Some(ffmpeg) = state.tools.ffmpeg.as_ref() else { return false };
+    let Ok((_, path, _)) = crate::protocol::item_path(state, item_id) else { return false };
+    let out = crate::media::marker_thumb_path(&state.paths.thumbs_dir, marker_id);
+    crate::media::make_marker_thumb(ffmpeg, &path, at_s, &out).is_ok()
+}
+
+fn read_marker(conn: &rusqlite::Connection, id: i64) -> AppResult<Marker> {
+    Ok(conn.query_row(
+        "SELECT id, item_id, start_s, end_s, label, thumb_path IS NOT NULL FROM marker WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Marker {
+                id: r.get(0)?,
+                item_id: r.get(1)?,
+                start_s: r.get(2)?,
+                end_s: r.get(3)?,
+                label: r.get(4)?,
+                has_thumb: r.get(5)?,
+            })
+        },
+    )?)
+}
+
+#[tauri::command]
+pub async fn list_markers(state: State<'_, AppState>, item_id: i64) -> AppResult<Vec<Marker>> {
+    let conn = state.conn()?;
+    let mut stmt = conn.prepare("SELECT id FROM marker WHERE item_id = ?1 ORDER BY start_s, id")?;
+    let ids: Vec<i64> = stmt.query_map([item_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    ids.into_iter().map(|id| read_marker(&conn, id)).collect()
+}
+
+/// 加一个标记，顺便截一张图
+#[tauri::command]
+pub async fn add_marker(
+    state: State<'_, AppState>,
+    item_id: i64,
+    start_s: f64,
+    end_s: Option<f64>,
+    label: String,
+) -> AppResult<Marker> {
+    check_range(start_s, end_s)?;
+    let conn = state.conn()?;
+    conn.execute(
+        "INSERT INTO marker (item_id, start_s, end_s, label, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        (item_id, start_s, end_s, label.trim(), now_s()),
+    )?;
+    let id = conn.last_insert_rowid();
+    if grab_marker_thumb(&state, item_id, id, start_s) {
+        conn.execute("UPDATE marker SET thumb_path = ?1 WHERE id = ?2", (format!("markers/{id}.jpg"), id))?;
+    }
+    read_marker(&conn, id)
+}
+
+/// 改标记的名称 / 时间；开始时间变了就重新截图
+#[tauri::command]
+pub async fn update_marker(
+    state: State<'_, AppState>,
+    id: i64,
+    start_s: f64,
+    end_s: Option<f64>,
+    label: String,
+) -> AppResult<Marker> {
+    check_range(start_s, end_s)?;
+    let conn = state.conn()?;
+    let old = read_marker(&conn, id)?;
+    conn.execute(
+        "UPDATE marker SET start_s = ?1, end_s = ?2, label = ?3 WHERE id = ?4",
+        (start_s, end_s, label.trim(), id),
+    )?;
+    if (old.start_s - start_s).abs() > 0.05 && grab_marker_thumb(&state, old.item_id, id, start_s) {
+        conn.execute("UPDATE marker SET thumb_path = ?1 WHERE id = ?2", (format!("markers/{id}.jpg"), id))?;
+    }
+    read_marker(&conn, id)
+}
+
+#[tauri::command]
+pub async fn delete_marker(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    state.conn()?.execute("DELETE FROM marker WHERE id = ?1", [id])?;
+    let _ = std::fs::remove_file(crate::media::marker_thumb_path(&state.paths.thumbs_dir, id));
     Ok(())
 }

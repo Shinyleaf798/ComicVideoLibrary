@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Settings2, ZoomIn, ZoomOut } from "lucide-react";
 import { api, errorText, media, type Direction, type ItemDetail } from "../api";
-import { ALL_ACTIONS, actionFor, keyLabel, keyName, typingIn, useKeyMap, type ActionId } from "../keys";
+import { ALL_ACTIONS, SCOPE_OF, actionFor, keyLabel, keyName, typingIn, useKeyMap, type ActionId } from "../keys";
 import { useSetting } from "../settings";
 import Segmented from "./Segmented";
 
@@ -260,7 +260,7 @@ export default function MangaReader(props: { id: number; startPage: number; onCl
     [mode, prefs.scrollStep],
   );
   useEffect(() => {
-    const handlers: Record<ActionId, () => void> = {
+    const handlers: Partial<Record<ActionId, () => void>> = {
       pageLeft: leftAction,
       pageRight: rightAction,
       pageNext: forward,
@@ -279,10 +279,10 @@ export default function MangaReader(props: { id: number; startPage: number; onCl
     const onKey = (event: KeyboardEvent): void => {
       if (typingIn(event.target)) return;
       const name = keyName(event);
-      const action = name ? actionFor(keyMap, name) : null;
+      const action = name ? actionFor(keyMap, name, "reader") : null;
       if (!action) return;
       event.preventDefault();
-      handlers[action]();
+      handlers[action]?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -590,7 +590,7 @@ function ReaderSettingsPanel(props: {
 
       <h3 className="mt-5 mb-2.5 font-bold">快捷键</h3>
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5">
-        {ALL_ACTIONS.map((action) => (
+        {ALL_ACTIONS.filter((a) => SCOPE_OF[a.id] === "reader").map((action) => (
           <div key={action.id} className="contents">
             <dt className="font-mono text-xs text-accent-hover">{keysOf(action.id) || "—"}</dt>
             <dd>{action.label}</dd>

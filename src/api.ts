@@ -44,6 +44,18 @@ export interface ItemSummary {
   durationS: number | null;
   width: number | null;
   height: number | null;
+  /** 视频看到第几秒 */
+  watchedS: number | null;
+}
+
+/** 视频的时间标记：endS 有值 = 片段，null = 单点 */
+export interface Marker {
+  id: number;
+  itemId: number;
+  startS: number;
+  endS: number | null;
+  label: string;
+  hasThumb: boolean;
 }
 
 export type Direction = "rtl" | "ltr";
@@ -123,6 +135,17 @@ export const api = {
   setRating: (id: number, rating: number | null) => invoke<void>("set_rating", { id, rating }),
   showInFolder: (id: number) => invoke<void>("show_in_folder", { id }),
 
+  /** 视频看到第几秒 */
+  saveWatchProgress: (id: number, seconds: number) => invoke<void>("save_watch_progress", { id, seconds }),
+  /** 相关视频（现在是同一个文件夹里的；M4/M5 有标签后改成按共同标签） */
+  relatedItems: (id: number, limit: number) => invoke<ItemSummary[]>("related_items", { id, limit }),
+  listMarkers: (itemId: number) => invoke<Marker[]>("list_markers", { itemId }),
+  addMarker: (itemId: number, startS: number, endS: number | null, label: string) =>
+    invoke<Marker>("add_marker", { itemId, startS, endS, label }),
+  updateMarker: (id: number, startS: number, endS: number | null, label: string) =>
+    invoke<Marker>("update_marker", { id, startS, endS, label }),
+  deleteMarker: (id: number) => invoke<void>("delete_marker", { id }),
+
   getSettings: () => invoke<Record<string, unknown>>("get_settings"),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   /** key 只能是后端 SETTING_KEYS 里的（reader、home） */
@@ -148,6 +171,10 @@ export const media = {
   /** 第 n 页的小缩略图（第一次要时才生成） */
   pageThumb: (id: number, n: number) => `${MEDIA_BASE}item/${id}/pagethumb/${n}`,
   video: (id: number) => `${MEDIA_BASE}item/${id}/video`,
+  /** 视频悬停预览的雪碧图（12 帧横排） */
+  sprite: (id: number) => `${MEDIA_BASE}sprite/${id}`,
+  /** 时间标记的截图；v 换了才会重新载入（标记改时间后图会变） */
+  marker: (id: number, v = 0) => `${MEDIA_BASE}marker/${id}?v=${v}`,
 };
 
 /** 后端的错误是一句中文字符串；万一不是（例如前端自己的 bug），也转成字符串显示 */

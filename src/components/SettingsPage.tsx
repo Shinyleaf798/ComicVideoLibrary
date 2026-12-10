@@ -6,6 +6,7 @@ import {
   ACTION_GROUPS,
   ALL_ACTIONS,
   DEFAULT_KEYS,
+  SCOPE_OF,
   MAX_KEYS,
   keyLabel,
   keyName,
@@ -151,7 +152,7 @@ function DisplaySection(): React.JSX.Element {
           onChange={(n) => setHome({ randomCount: n })}
         />
       </Row>
-      <Row label="首页显示「继续阅读」" hint="读到一半的漫画显示在首页最上面">
+      <Row label="首页显示「继续阅读 / 继续观看」" hint="看到一半的漫画、视频显示在首页最上面">
         <Toggle label="首页显示继续阅读" checked={home.showContinue} onChange={(v) => setHome({ showContinue: v })} />
       </Row>
     </Section>
@@ -274,8 +275,9 @@ function KeysSection(): React.JSX.Element {
       }
     >
       <p className="text-xs text-ink-dim">
-        每个动作最多 {MAX_KEYS} 个按键。点「＋」后按下想用的键；那个键如果已经给了别的动作，会从那边移过来。
-        焦点在输入框里时快捷键全部停用。视频的快捷键在 M3 加。
+        每个动作最多 {MAX_KEYS} 个按键。点「＋」后按下想用的键，会加在后面（原有的保留）；
+        那个键如果已经给了同一组的别的动作，会从那边移过来。
+        阅读器和播放器可以用同一个键。焦点在输入框里时快捷键全部停用。
       </p>
       {notice && <p className="rounded-lg bg-selected px-3 py-2 text-[13px] text-accent-hover">{notice}</p>}
       {ACTION_GROUPS.map((group) => (
@@ -320,12 +322,14 @@ function KeysSection(): React.JSX.Element {
                     ) : (
                       <button
                         type="button"
+                        disabled={keys.length >= MAX_KEYS}
                         onClick={() => {
                           setNotice(null);
                           setRecording(action.id);
                         }}
                         aria-label={`给「${action.label}」加按键`}
-                        className="rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-ink-dim hover:text-ink"
+                        title={keys.length >= MAX_KEYS ? `最多 ${MAX_KEYS} 个，先删掉一个` : "加一个按键（原有的会保留）"}
+                        className="rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-ink-dim enabled:hover:text-ink disabled:opacity-30"
                       >
                         ＋
                       </button>
@@ -355,20 +359,30 @@ function sameKeys(a: string[], b: string[]): boolean {
 }
 
 /**
- * 把 `name` 给 `action`：
- * - 别的动作已经用了这个键 → 从那边拿掉（一个键只能做一件事）
- * - 这个动作已经满了 → 替换掉最后一个
+ * 把 `name` **加到** `action` 上（原有的按键都保留）：
+ * - 这个动作已经有这个键 → 什么都不变
+ * - 这个动作已经满了 → 什么都不变，提示先删掉一个（不会默默覆盖）
+ * - 同一组里别的动作用了这个键 → 从那边拿掉（同一组里一个键只能做一件事）
  */
 function assignKey(map: KeyMap, action: ActionId, name: string, notify: (text: string) => void): Partial<KeyMap> {
+  const current = map[action] ?? [];
+  if (current.includes(name)) {
+    notify(`「${keyLabel(name)}」本来就在这里了`);
+    return {};
+  }
+  if (current.length >= MAX_KEYS) {
+    notify(`每个动作最多 ${MAX_KEYS} 个按键，先删掉一个再加`);
+    return {};
+  }
   const patch: Partial<KeyMap> = {};
+  // 只在同一组里找冲突：阅读器和播放器可以用同一个键
   for (const other of ALL_ACTIONS) {
-    if (other.id !== action && (map[other.id] ?? []).includes(name)) {
+    if (other.id !== action && SCOPE_OF[other.id] === SCOPE_OF[action] && (map[other.id] ?? []).includes(name)) {
       patch[other.id] = (map[other.id] ?? []).filter((k) => k !== name);
       notify(`「${keyLabel(name)}」原本是「${other.label}」的按键，已经移过来了`);
     }
   }
-  const current = (map[action] ?? []).filter((k) => k !== name);
-  patch[action] = current.length >= MAX_KEYS ? [...current.slice(0, MAX_KEYS - 1), name] : [...current, name];
+  patch[action] = [...current, name];
   return patch;
 }
 

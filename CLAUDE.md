@@ -8,7 +8,8 @@ Windows 桌面软件（**Tauri 2 + React + TypeScript + Tailwind**，后端 Rust
 - M0 最小验证：做完，用户测过（2026-12-10）。扫描 → SQLite → 封面网格 → `media://` 播视频（Range）→ 简易阅读器。
 - M1 数据层：做完，用户测过（2026-12-10）。全部表 + FTS5、按卷序号认硬盘、增量扫描、搬家 / 改名后认回原来那一条。
 - M2 漫画主线：做完，用户测过（2026-12-10）。首页（继续阅读、随机推荐）、详情页、完整阅读器（含放大）、阅读进度、设置页（快捷键、阅读器、显示、程序信息）。
-- 下一步：M3 视频主线。
+- M3 视频主线：做完，用户测过（2026-12-10）。悬停预览、继续观看、自制播放器（〈 ▶ 〉、步长、速度、音量）、时间标记（单点 / 片段）、mpv 跳转、视频快捷键、返回上一页（history）。
+- 下一步：M4 名称与搜索。
 
 ## 常用命令
 ```
@@ -24,6 +25,8 @@ npm run typecheck
 - 前端只通过 [src/api.ts](src/api.ts) 调后端。**加一个指令要改三处**：`src-tauri/build.rs` 的 `COMMANDS`、
   `src-tauri/capabilities/default.json`、`src-tauri/src/lib.rs` 的 `generate_handler!`（和 ModShelf 同一套）。
 - 配色只在 [src/styles.css](src/styles.css) 的 `@theme` 里改；淡入动画是 `animate-fade-in`（也定义在那里）。
+- 换画面一律用 `App.tsx` 的 `go(view)`（会记一笔 `history.pushState`），返回用 `back()`（= `history.back()`）：
+  鼠标侧键、Alt + ← 也能返回。阅读器开着也记在历史里（后退 = 关阅读器）。
 - 分段按钮一律用 [Segmented.tsx](src/components/Segmented.tsx)（选中的底色会滑过去），不要各自手写。
 - 首页的排序、每行几部存在设置的 `home`（漫画、视频各自记）；页码和捲动位置记在内存，进详情页再回来会恢复。
 - CSP 只写在 [index.html](index.html)；`vite.config.ts` 只在开发时放宽 inline script。
@@ -40,8 +43,12 @@ npm run typecheck
   双页时第 1 页单独，之后 (2,3)、(4,5)……放大最小 1.0×。点画面按左半边 / 右半边翻页。
   顶栏和底栏平常藏起来，鼠标靠近上下边缘或按右键才显示，离开后过 `hideDelay` 秒（默认 2.5）才收起；
   收起时左上角显示「页数 / 总页数」。齿轮打开简易设置面板；全屏只有快捷键（F），没有按钮。打开时锁住 `<html>` 的捲动。
-- 快捷键在 [src/keys.ts](src/keys.ts)：动作列表 `ACTION_GROUPS` + 默认按键，存在设置的 `keys`；设置页自动列出所有动作。
-  新功能（例如 M3 视频）要快捷键就加进 `ACTION_GROUPS`，不要在组件里写死按键。
+- 快捷键在 [src/keys.ts](src/keys.ts)：动作分组 `ACTION_GROUPS`（reader / video）+ 默认按键，存在设置的 `keys`；
+  设置页自动列出所有动作。**同一组里**一个键只能一个动作，不同组可以重复。新功能要快捷键就加进去，不要在组件里写死。
+- 视频：悬停预览是 12 帧雪碧图 `thumbs/sprites/<指纹>.jpg`（扫描时做；没有的话 `media://sprite/{id}` 第一次要时当场做）。
+  做法是 12 次「先 -ss 跳过去再截一帧」，不用 fps+tile（那样要解码整部片）。时间标记截图在 `thumbs/markers/<id>.jpg`。
+  视频设置（步长、音量、标记列表展开）存在设置的 `video`。相关视频暂时是「同一个文件夹」，M4/M5 后改成按共同标签。
+  视频快捷键默认 ← / A 后退、→ / D 快进（交接说明写的是 B，看起来是笔误，用了 D）。
 - 资料目录：开发版 `.dev-data/`（项目里），正式版 `%APPDATA%\MyLibrary`。缩略图按指纹命名。
 - 外部程序：ffmpeg/ffprobe 在 `G:\Programming\ffmpeg\<版本>\bin\`，mpv 在 `G:\Programming\mpv\`（`tools.rs`，M7 改成设置项）。
 - `E:\Seed\真人视频\AI换脸` 不处理（用户说只是测试用的照片）。

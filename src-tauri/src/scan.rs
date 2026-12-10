@@ -395,6 +395,13 @@ fn process(candidate: Candidate, tools: &Tools, thumbs_dir: &Path) -> AppResult<
                     let at = probe.duration_s.map(|d| (d * 0.1).max(1.0).min(d / 2.0)).unwrap_or(3.0);
                     media::grab_frame(ffmpeg, &path, at, &thumb).is_ok() || media::grab_frame(ffmpeg, &path, 0.0, &thumb).is_ok()
                 });
+            // 悬停预览的雪碧图（12 帧）。失败也没关系：之后鼠标第一次停上去时会再试一次（protocol.rs）
+            if let (Some(ffmpeg), Some(duration)) = (&tools.ffmpeg, probe.duration_s) {
+                let sprite = media::sprite_path(thumbs_dir, &fingerprint);
+                if !sprite.is_file() {
+                    let _ = media::make_sprite(ffmpeg, &path, duration, &sprite);
+                }
+            }
             Ok(Processed {
                 name: name_of(&path, true),
                 rel,

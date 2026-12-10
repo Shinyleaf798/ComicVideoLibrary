@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, FolderOpen, Star } from "lucide-react";
+import { ArrowLeft, BookOpen, FolderOpen, Star } from "lucide-react";
 import { api, errorText, media, type ItemDetail } from "../api";
 import { formatDate, formatSize } from "../format";
 
@@ -14,10 +14,13 @@ const FIRST_PAGES = 40;
 export default function MangaDetail(props: {
   id: number;
   reloadKey: number;
+  /** 返回上一页（可能是首页，也可能是别的作品） */
   onBack: () => void;
+  /** 面包屑的「漫画」：回漫画首页 */
+  onHome: () => void;
   onRead: (page: number) => void;
 }): React.JSX.Element {
-  const { id, reloadKey, onBack, onRead } = props;
+  const { id, reloadKey, onBack, onHome, onRead } = props;
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -55,11 +58,18 @@ export default function MangaDetail(props: {
 
   return (
     <main className="mx-auto max-w-[1200px] px-10 pt-5 pb-10">
-      <nav className="mb-5 text-[13px] text-ink-dim">
-        <button type="button" onClick={onBack} className="text-accent hover:text-accent-hover">
-          漫画
-        </button>{" "}
-        / <span className="text-ink">{item.title}</span>
+      <nav className="mb-5 flex items-center gap-3 text-[13px] text-ink-dim">
+        <button type="button" onClick={onBack} className="flex items-center gap-1 hover:text-ink" title="返回上一页（鼠标侧键 / Alt + ← 也可以）">
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          返回
+        </button>
+        <span className="text-border">|</span>
+        <span>
+          <button type="button" onClick={onHome} className="text-accent hover:text-accent-hover">
+            漫画
+          </button>{" "}
+          / <span className="text-ink">{item.title}</span>
+        </span>
       </nav>
 
       <div className="flex gap-8">

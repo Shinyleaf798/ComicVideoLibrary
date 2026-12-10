@@ -115,7 +115,8 @@ export default function LibraryHome(props: {
 
   return (
     <main className="mx-auto max-w-[1200px] px-10 pt-7 pb-10">
-      {kind === "manga" && page === 1 && <ContinueSection kind={kind} reloadKey={reloadKey} onRead={onRead} />}
+      {/* 继续阅读直接打开阅读器；继续观看打开视频页（会从上次的地方接着放） */}
+      {page === 1 && <ContinueSection kind={kind} reloadKey={reloadKey} onRead={kind === "manga" ? onRead : open} />}
       {page === 1 && <RandomSection kind={kind} total={total} reloadKey={reloadKey} onOpen={open} />}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">

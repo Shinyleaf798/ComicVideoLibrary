@@ -12,6 +12,24 @@ import VideoPage from "./components/VideoPage";
 /** 现在看的是哪一页。页面还不多，不用路由库 */
 type View = { name: "home" } | { name: "manga"; id: number } | { name: "video"; id: number } | { name: "settings" };
 
+/**
+ * 「上一页」用浏览器自己的历史记录（history.pushState）：每换一个画面就记一笔，
+ * 「返回」= history.back()。好处是鼠标侧键的「后退」、Alt + ← 也都能用。
+ * index 是第几笔：第 0 笔（刚打开软件）再按返回就回首页，不会退出页面。
+ */
+interface Place {
+  view: View;
+  kind: Kind;
+  /** 阅读器开着（也记进历史：按鼠标「后退」= 关掉阅读器） */
+  reader: { id: number; page: number } | null;
+  index: number;
+}
+
+function currentPlace(): Place | null {
+  const state = window.history.state as Place | null;
+  return state && typeof state.index === "number" ? state : null;
+}
+
 export default function App(): React.JSX.Element {
   const [kind, setKind] = useState<Kind>("manga");
   const [view, setView] = useState<View>({ name: "home" });
@@ -23,6 +41,54 @@ export default function App(): React.JSX.Element {
   /** 网格的「重新查一次」开关：数字变了 LibraryHome 就重查 */
   const [reloadKey, setReloadKey] = useState(0);
   const lastReload = useRef(0);
+
+  // ---------- 换画面 / 返回 ----------
+  /** 去一个新画面（记一笔历史） */
+  const go = useCallback(
+    (next: View, nextKind: Kind = kind, nextReader: Place["reader"] = null) => {
+      const index = (currentPlace()?.index ?? 0) + 1;
+      window.history.pushState({ view: next, kind: nextKind, reader: nextReader, index } satisfies Place, "");
+      setView(next);
+      setKind(nextKind);
+      setReader(nextReader);
+      // 打开阅读器时后面的页面不动；其他换画面都从最上面开始（首页会自己捲回原来的位置）
+      if (!nextReader) window.scrollTo({ top: 0 });
+    },
+    [kind],
+  );
+
+  /** 返回上一个画面；已经是第一笔就回首页 */
+  const back = useCallback(() => {
+    if ((currentPlace()?.index ?? 0) > 0) window.history.back();
+    else go({ name: "home" });
+  }, [go]);
+
+  // 现在是哪个画面（popstate 时判断「画面换了没有」用：只是关掉阅读器的话，底下的页面不要捲回顶部）
+  const viewKey = (v: View, k: Kind): string =>
+    v.name === "home" ? `home-${k}` : v.name === "settings" ? "settings" : `${v.name}-${v.id}`;
+  const currentKey = useRef(viewKey(view, kind));
+  currentKey.current = viewKey(view, kind);
+
+  // 浏览器的「后退 / 前进」（返回按钮、鼠标侧键、Alt + ←）都会走到这里
+  useEffect(() => {
+    if (!currentPlace()) {
+      window.history.replaceState({ view: { name: "home" }, kind: "manga", reader: null, index: 0 } satisfies Place, "");
+    }
+    const onPop = (): void => {
+      const place = currentPlace();
+      if (!place) return;
+      const changed = viewKey(place.view, place.kind) !== currentKey.current;
+      setView(place.view);
+      setKind(place.kind);
+      setReader(place.reader);
+      // 关掉阅读器、回到详情页或首页时，进度要更新
+      setReloadKey((k) => k + 1);
+      // 换到别的画面才捲回顶部（首页会自己捲回原来的位置）
+      if (changed && place.view.name !== "home") window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   const loadDirs = useCallback(() => {
     api.listLibraryDirs().then(setDirs, console.error);
@@ -57,43 +123,35 @@ export default function App(): React.JSX.Element {
     <div className="min-h-full">
       <TopBar
         kind={kind}
-        onKind={(k) => {
-          setKind(k);
-          setView({ name: "home" });
-        }}
+        onKind={(k) => go({ name: "home" }, k)}
         dirs={dirs}
         onOpenLibrary={() => setShowLibrary(true)}
         settingsOpen={view.name === "settings"}
-        onSettings={() => {
-          setView({ name: "settings" });
-          window.scrollTo({ top: 0 });
-        }}
+        onSettings={() => go({ name: "settings" })}
       />
       {scan && <ScanBanner progress={scan} onDismiss={() => setScan(null)} />}
 
       {/* key 换了（换页面、切换漫画 / 视频）整页重新淡入 */}
-      <div key={view.name === "home" ? `home-${kind}` : view.name === "settings" ? "settings" : `${view.name}-${view.id}`} className="animate-fade-in">
+      <div key={viewKey(view, kind)} className="animate-fade-in">
       {view.name === "settings" ? (
         <SettingsPage dirs={dirs} scanning={scanning} onAddDir={() => setShowLibrary(true)} />
       ) : view.name === "video" ? (
-        <VideoPage id={view.id} onBack={() => setView({ name: "home" })} />
+        <VideoPage id={view.id} onBack={back} onOpen={(item) => go({ name: "video", id: item.id })} />
       ) : view.name === "manga" ? (
         <MangaDetail
           id={view.id}
           reloadKey={reloadKey}
-          onBack={() => setView({ name: "home" })}
-          onRead={(page) => setReader({ id: view.id, page })}
+          onBack={back}
+          onHome={() => go({ name: "home" }, "manga")}
+          onRead={(page) => go(view, kind, { id: view.id, page })}
         />
       ) : (
         <LibraryHome
           kind={kind}
           reloadKey={reloadKey}
           onAddDir={() => setShowLibrary(true)}
-          onOpen={(item) => {
-            setView(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id });
-            window.scrollTo({ top: 0 });
-          }}
-          onRead={(item) => setReader({ id: item.id, page: item.readPage ?? 1 })}
+          onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
+          onRead={(item) => go(view, kind, { id: item.id, page: item.readPage ?? 1 })}
         />
       )}
       </div>
@@ -102,11 +160,8 @@ export default function App(): React.JSX.Element {
         <MangaReader
           id={reader.id}
           startPage={reader.page}
-          onClose={() => {
-            setReader(null);
-            // 回来时「继续阅读」和详情页的进度要更新
-            setReloadKey((k) => k + 1);
-          }}
+          // 关阅读器 = 返回上一笔（进度的刷新在 popstate 里做）
+          onClose={back}
         />
       )}
       {showLibrary && (

@@ -25,6 +25,13 @@ const COMMANDS: &[&str] = &[
     "get_settings",
     "set_setting",
     "get_app_info",
+    // ---- M3：视频 ----
+    "save_watch_progress",
+    "related_items",
+    "list_markers",
+    "add_marker",
+    "update_marker",
+    "delete_marker",
 ];
 
 fn main() {

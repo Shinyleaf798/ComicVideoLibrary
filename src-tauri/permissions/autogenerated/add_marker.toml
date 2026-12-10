@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-marker"
+description = "Enables the add_marker command without any pre-configured scope."
+commands.allow = ["add_marker"]
+
+[[permission]]
+identifier = "deny-add-marker"
+description = "Denies the add_marker command without any pre-configured scope."
+commands.deny = ["add_marker"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-related-items"
+description = "Enables the related_items command without any pre-configured scope."
+commands.allow = ["related_items"]
+
+[[permission]]
+identifier = "deny-related-items"
+description = "Denies the related_items command without any pre-configured scope."
+commands.deny = ["related_items"]

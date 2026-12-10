@@ -69,6 +69,12 @@ pub fn run() {
             commands::get_settings,
             commands::set_setting,
             commands::get_app_info,
+            commands::save_watch_progress,
+            commands::related_items,
+            commands::list_markers,
+            commands::add_marker,
+            commands::update_marker,
+            commands::delete_marker,
         ])
         .setup(|app| {
             volume::quiet_errors();

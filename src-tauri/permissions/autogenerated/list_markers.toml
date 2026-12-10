@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-markers"
+description = "Enables the list_markers command without any pre-configured scope."
+commands.allow = ["list_markers"]
+
+[[permission]]
+identifier = "deny-list-markers"
+description = "Denies the list_markers command without any pre-configured scope."
+commands.deny = ["list_markers"]

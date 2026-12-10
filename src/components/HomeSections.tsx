@@ -5,7 +5,7 @@ import { useSetting } from "../settings";
 import { ContinueCard, PickCard } from "./Cards";
 import Segmented from "./Segmented";
 
-/** 继续阅读（只有漫画；视频的「继续观看」在 M3）。没有读到一半的就整块不显示 */
+/** 继续阅读（漫画）/ 继续观看（视频）。没有看到一半的就整块不显示 */
 export function ContinueSection(props: {
   kind: Kind;
   reloadKey: number;
@@ -23,7 +23,10 @@ export function ContinueSection(props: {
   return (
     <section className="mb-8">
       <h2 className="mb-3.5 text-lg font-bold">
-        继续阅读 <span className="text-[13px] font-normal text-ink-dim">从上次停下的地方接着读</span>
+        {kind === "manga" ? "继续阅读" : "继续观看"}{" "}
+        <span className="text-[13px] font-normal text-ink-dim">
+          {kind === "manga" ? "从上次停下的地方接着读" : "从上次停下的地方接着看"}
+        </span>
       </h2>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
         {items.map((item) => (
