@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, FolderOpen, Star } from "lucide-react";
-import { api, errorText, media, type ItemDetail } from "../api";
+import { api, errorText, media, type FilterQuery, type ItemDetail } from "../api";
 import { formatDate, formatSize } from "../format";
+import AddToCollection from "./AddToCollection";
 import ItemNames from "./ItemNames";
 
 /** 「全部页面」一开始先显示几页；页数多的漫画点「显示全部」才全部列出 */
@@ -20,12 +21,13 @@ export default function MangaDetail(props: {
   /** 面包屑的「漫画」：回漫画首页 */
   onHome: () => void;
   onRead: (page: number) => void;
-  /** 点标签 = 搜这个标签 */
-  onSearch: (query: string) => void;
+  /** 选了几个标签后「同时搜索这 N 个条件」 */
+  onFilter: (query: FilterQuery) => void;
 }): React.JSX.Element {
-  const { id, reloadKey, onBack, onHome, onRead, onSearch } = props;
+  const { id, reloadKey, onBack, onHome, onRead, onFilter } = props;
   /** 标题改了：重新查一次作品（大标题跟着变） */
   const [titleVersion, setTitleVersion] = useState(0);
+  const [addingToCollection, setAddingToCollection] = useState(false);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -115,7 +117,7 @@ export default function MangaDetail(props: {
             </div>
           </div>
 
-          <ItemNames itemId={item.id} kind="manga" onSearch={onSearch} onTitlesChanged={() => setTitleVersion((v) => v + 1)} />
+          <ItemNames itemId={item.id} kind="manga" onFilter={onFilter} onTitlesChanged={() => setTitleVersion((v) => v + 1)} />
 
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 rounded-lg border border-control bg-panel px-4 py-3.5 text-[13px]">
             {info.map(([label, value]) => (
@@ -156,10 +158,14 @@ export default function MangaDetail(props: {
             >
               从头阅读
             </button>
-            {[
-              ["按编号抓取资料", "M6"],
-              ["＋ 加入收藏夹", "M5"],
-            ].map(([label, milestone]) => (
+            <button
+              type="button"
+              onClick={() => setAddingToCollection(true)}
+              className="h-11 rounded-lg border border-border px-[18px] hover:bg-control"
+            >
+              ＋ 加入收藏夹
+            </button>
+            {[["按编号抓取资料", "M6"]].map(([label, milestone]) => (
               <button
                 key={label}
                 type="button"
@@ -228,6 +234,7 @@ export default function MangaDetail(props: {
           </button>
         </div>
       )}
+      {addingToCollection && <AddToCollection itemId={item.id} kind="manga" onClose={() => setAddingToCollection(false)} />}
     </main>
   );
 }

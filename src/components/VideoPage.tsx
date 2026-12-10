@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, FolderOpen, Star, TriangleAlert } from "lucide-react";
-import { api, errorText, media, type ItemDetail, type ItemSummary, type Marker } from "../api";
+import { api, errorText, media, type FilterQuery, type ItemDetail, type ItemSummary, type Marker } from "../api";
 import { formatDate, formatDuration, formatSize, resolutionLabel } from "../format";
 import { actionFor, keyLabel, keyName, typingIn, useKeyMap, type ActionId } from "../keys";
 import { useSetting } from "../settings";
+import AddToCollection from "./AddToCollection";
 import ItemNames from "./ItemNames";
 import MarkerList from "./MarkerList";
 import Segmented from "./Segmented";
@@ -33,10 +34,10 @@ export default function VideoPage(props: {
   /** 返回上一页（点相关视频换过来的，就回到上一个视频） */
   onBack: () => void;
   onOpen: (item: ItemSummary) => void;
-  /** 点标签 = 搜这个标签 */
-  onSearch: (query: string) => void;
+  /** 选了几个标签后「同时搜索这 N 个条件」 */
+  onFilter: (query: FilterQuery) => void;
 }): React.JSX.Element {
-  const { id, onBack, onOpen, onSearch } = props;
+  const { id, onBack, onOpen, onFilter } = props;
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [related, setRelated] = useState<ItemSummary[]>([]);
@@ -46,6 +47,7 @@ export default function VideoPage(props: {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [thumbVersion, setThumbVersion] = useState(0);
   const [customStep, setCustomStep] = useState("");
+  const [addingToCollection, setAddingToCollection] = useState(false);
   const [prefs, setPrefs] = useSetting<VideoPrefs>("video", DEFAULT_VIDEO);
   const [keyMap] = useKeyMap();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -308,7 +310,7 @@ export default function VideoPage(props: {
         <ItemNames
           itemId={item.id}
           kind="video"
-          onSearch={onSearch}
+          onFilter={onFilter}
           onTitlesChanged={() => api.getItem(id).then(setItem, console.error)}
         />
 
@@ -344,17 +346,13 @@ export default function VideoPage(props: {
             <FolderOpen className="size-4" aria-hidden="true" />
             在资源管理器中显示
           </button>
-          {[["加入收藏", "M5"]].map(([label, milestone]) => (
-            <button
-              key={label}
-              type="button"
-              disabled
-              title={`${milestone} 再做`}
-              className="h-10 rounded-lg border border-border px-4 text-ink-dim opacity-40"
-            >
-              {label}
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => setAddingToCollection(true)}
+            className="h-10 rounded-lg border border-border px-4 hover:bg-control"
+          >
+            ＋ 加入收藏夹
+          </button>
         </div>
         {error && <p className="rounded-lg bg-selected px-3 py-2 text-accent-hover">{error}</p>}
       </section>
@@ -380,6 +378,7 @@ export default function VideoPage(props: {
           </button>
         ))}
       </aside>
+      {addingToCollection && <AddToCollection itemId={item.id} kind="video" onClose={() => setAddingToCollection(false)} />}
     </main>
   );
 }

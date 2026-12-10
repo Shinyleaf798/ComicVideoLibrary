@@ -50,7 +50,7 @@ pub async fn list_library_dirs(state: State<'_, AppState>) -> AppResult<Vec<Libr
                 COUNT(i.id), COUNT(i.missing_since)
          FROM library_dir d
          JOIN volume v ON v.id = d.volume_id
-         LEFT JOIN item i ON i.volume_id = d.volume_id AND i.kind = d.kind
+         LEFT JOIN item i ON i.volume_id = d.volume_id AND i.kind = d.kind AND i.hidden = 0
               AND (d.rel_path = '' OR i.rel_path = d.rel_path OR substr(i.rel_path, 1, length(d.rel_path) + 1) = d.rel_path || '/')
          GROUP BY d.id ORDER BY d.id",
     )?;
@@ -196,6 +196,15 @@ fn summary_from_row(r: &rusqlite::Row, mounts: &Mounts) -> rusqlite::Result<Item
     })
 }
 
+/// 排序只能是这几种之一，不把前端送来的字符串直接拼进 SQL
+fn sort_sql(sort: &str) -> &'static str {
+    match sort {
+        "title" => "title COLLATE NOCASE, i.id",
+        "opened" => "i.open_count DESC, i.last_opened_at DESC, i.id DESC",
+        _ => "i.added_at DESC, i.id DESC",
+    }
+}
+
 #[tauri::command]
 pub async fn list_items(
     state: State<'_, AppState>,
@@ -204,19 +213,14 @@ pub async fn list_items(
     page_size: u32,
     sort: String,
 ) -> AppResult<ItemPage> {
-    // 排序只能是这几种之一，不把前端送来的字符串直接拼进 SQL
-    let order = match sort.as_str() {
-        "title" => "title COLLATE NOCASE, i.id",
-        "opened" => "i.open_count DESC, i.last_opened_at DESC, i.id DESC",
-        _ => "i.added_at DESC, i.id DESC",
-    };
+    let order = sort_sql(&sort);
     let page_size = page_size.clamp(1, 500) as i64;
     let offset = page.saturating_sub(1) as i64 * page_size;
     let mounts = state.mounts();
     let conn = state.conn()?;
     let sel = item_select(&conn);
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM item WHERE kind = ?1", [&kind], |r| r.get(0))?;
-    let mut stmt = conn.prepare(&format!("{sel} WHERE i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM item WHERE kind = ?1 AND hidden = 0", [&kind], |r| r.get(0))?;
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
     let items = stmt
         .query_map((&kind, page_size, offset), |r| summary_from_row(r, &mounts))?
         .collect::<Result<_, _>>()?;
@@ -324,7 +328,7 @@ pub async fn continue_items(state: State<'_, AppState>, kind: String, limit: u32
         "m.read_page > 1 AND m.read_page < m.page_count"
     };
     let sql = format!(
-        "{sel} WHERE i.kind = ?1 AND i.missing_since IS NULL AND {halfway}
+        "{sel} WHERE i.hidden = 0 AND i.kind = ?1 AND i.missing_since IS NULL AND {halfway}
          ORDER BY i.last_opened_at DESC LIMIT ?2"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -347,7 +351,7 @@ pub async fn random_items(
     // 排除的 id 用 JSON 阵列传进去，SQL 里用 json_each 展开 —— 不用自己拼一串 ?,?,?
     let exclude = serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
     let sql = format!(
-        "{sel} WHERE i.kind = ?1 AND i.missing_since IS NULL
+        "{sel} WHERE i.hidden = 0 AND i.kind = ?1 AND i.missing_since IS NULL
            AND i.id NOT IN (SELECT value FROM json_each(?3))
          ORDER BY i.open_count > 0, random() LIMIT ?2"
     );
@@ -492,7 +496,7 @@ pub async fn related_items(state: State<'_, AppState>, id: i64, limit: u32) -> A
     // 所在文件夹（rel_path 去掉最后一段）
     let folder = rel.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default();
     let sql = format!(
-        "{sel} WHERE i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
+        "{sel} WHERE i.hidden = 0 AND i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
            AND (?4 = '' OR substr(i.rel_path, 1, length(?4) + 1) = ?4 || '/')
            -- 只要这一层，不要子文件夹里的：剩下的路径里不能再有 /
            AND instr(CASE WHEN ?4 = '' THEN i.rel_path ELSE substr(i.rel_path, length(?4) + 2) END, '/') = 0
@@ -713,7 +717,7 @@ pub async fn search(state: State<'_, AppState>, query: String, kind: String, lim
     let found = crate::search::search(&conn, &query, &kind, limit.clamp(1, 1000) as usize)?;
     // 一次查出全部作品的摘要，再照搜索结果的顺序排回去
     let ids: Vec<i64> = found.items.iter().map(|h| h.id).collect();
-    let mut stmt = conn.prepare(&format!("{sel} WHERE i.id IN (SELECT value FROM json_each(?1))"))?;
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.id IN (SELECT value FROM json_each(?1))"))?;
     let mut by_id: HashMap<i64, ItemSummary> = stmt
         .query_map([serde_json::to_string(&ids).unwrap_or_default()], |r| summary_from_row(r, &mounts))?
         .map(|s| s.map(|s| (s.id, s)))
@@ -730,4 +734,156 @@ pub async fn search(state: State<'_, AppState>, query: String, kind: String, lim
 #[tauri::command]
 pub async fn import_folder_tags(state: State<'_, AppState>, dir_id: i64) -> AppResult<crate::folder_tags::FolderTagResult> {
     crate::folder_tags::import(&state.conn()?, dir_id)
+}
+
+// ============================== M5：筛选、收藏夹、批量编辑 ==============================
+
+use crate::batch::{self, BatchOp, BatchResult};
+use crate::collections::{self, CollectionInfo, OrderKey};
+use crate::filter::{self, FilterQuery};
+
+/// 一批标签（筛选页显示条件用）
+#[tauri::command]
+pub async fn get_entities(state: State<'_, AppState>, ids: Vec<i64>) -> AppResult<Vec<Entity>> {
+    let conn = state.conn()?;
+    ids.into_iter().filter_map(|id| catalog::get_entity(&conn, id).ok()).map(Ok).collect()
+}
+
+/// 多条件筛选，一页一页拿
+#[tauri::command]
+pub async fn filter_items(
+    state: State<'_, AppState>,
+    query: FilterQuery,
+    sort: String,
+    page: u32,
+    page_size: u32,
+) -> AppResult<ItemPage> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let sel = item_select(&conn);
+    let (where_sql, mut args) = filter::where_sql(&conn, &query)?;
+    let total = filter::count(&conn, &query)?;
+    let page_size = page_size.clamp(1, 500) as i64;
+    args.push(rusqlite::types::Value::Integer(page_size));
+    args.push(rusqlite::types::Value::Integer(page.saturating_sub(1) as i64 * page_size));
+    let mut stmt = conn.prepare(&format!("{sel} WHERE {where_sql} ORDER BY {} LIMIT ? OFFSET ?", sort_sql(&sort)))?;
+    let items = stmt
+        .query_map(rusqlite::params_from_iter(args), |r| summary_from_row(r, &mounts))?
+        .collect::<Result<_, _>>()?;
+    Ok(ItemPage { items, total })
+}
+
+#[tauri::command]
+pub async fn list_collections(state: State<'_, AppState>, kind: String) -> AppResult<Vec<CollectionInfo>> {
+    collections::list(&state.conn()?, &kind)
+}
+
+#[tauri::command]
+pub async fn create_collection(state: State<'_, AppState>, kind: String, name: String) -> AppResult<i64> {
+    collections::create(&state.conn()?, &kind, &name)
+}
+
+#[tauri::command]
+pub async fn create_smart_collection(state: State<'_, AppState>, name: String, query: FilterQuery) -> AppResult<i64> {
+    collections::create_smart(&state.conn()?, &name, &query)
+}
+
+#[tauri::command]
+pub async fn update_smart_collection(state: State<'_, AppState>, id: i64, query: FilterQuery) -> AppResult<()> {
+    collections::update_smart(&state.conn()?, id, &query)
+}
+
+#[tauri::command]
+pub async fn rename_collection(state: State<'_, AppState>, id: i64, smart: bool, name: String) -> AppResult<()> {
+    collections::rename(&state.conn()?, id, smart, &name)
+}
+
+#[tauri::command]
+pub async fn delete_collection(state: State<'_, AppState>, id: i64, smart: bool) -> AppResult<()> {
+    collections::delete(&state.conn()?, id, smart)
+}
+
+#[tauri::command]
+pub async fn reorder_collections(state: State<'_, AppState>, order: Vec<OrderKey>) -> AppResult<()> {
+    collections::reorder(&state.conn()?, &order)
+}
+
+/// 一部作品在哪些收藏夹里（「加入收藏夹」窗口打勾用）
+#[tauri::command]
+pub async fn item_collections(state: State<'_, AppState>, item_id: i64) -> AppResult<Vec<i64>> {
+    collections::of_item(&state.conn()?, item_id)
+}
+
+/// 一部作品加入 / 拿出一个收藏夹
+#[tauri::command]
+pub async fn set_item_collection(state: State<'_, AppState>, item_id: i64, collection_id: i64, member: bool) -> AppResult<()> {
+    let conn = state.conn()?;
+    if member {
+        collections::add_items(&conn, &[collection_id], &[item_id])?;
+    } else {
+        collections::remove_items(&conn, collection_id, &[item_id])?;
+    }
+    Ok(())
+}
+
+/// 普通收藏夹里的作品（最新加进去的在前，或照排序）
+#[tauri::command]
+pub async fn collection_items(
+    state: State<'_, AppState>,
+    id: i64,
+    sort: String,
+    page: u32,
+    page_size: u32,
+) -> AppResult<ItemPage> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let sel = item_select(&conn);
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM collection_item ci JOIN item i ON i.id = ci.item_id WHERE ci.collection_id = ?1 AND i.hidden = 0",
+        [id],
+        |r| r.get(0),
+    )?;
+    let order = if sort == "collection" {
+        "(SELECT position FROM collection_item WHERE collection_id = ?1 AND item_id = i.id) DESC"
+    } else {
+        sort_sql(&sort)
+    };
+    let page_size = page_size.clamp(1, 500) as i64;
+    let mut stmt = conn.prepare(&format!(
+        "{sel} WHERE i.hidden = 0 AND i.id IN (SELECT item_id FROM collection_item WHERE collection_id = ?1)
+         ORDER BY {order} LIMIT ?2 OFFSET ?3"
+    ))?;
+    let items = stmt
+        .query_map((id, page_size, page.saturating_sub(1) as i64 * page_size), |r| summary_from_row(r, &mounts))?
+        .collect::<Result<_, _>>()?;
+    Ok(ItemPage { items, total })
+}
+
+#[tauri::command]
+pub async fn remove_from_collection(state: State<'_, AppState>, collection_id: i64, item_ids: Vec<i64>) -> AppResult<()> {
+    collections::remove_items(&state.conn()?, collection_id, &item_ids)
+}
+
+/// 收藏夹里随机挑一部
+#[tauri::command]
+pub async fn random_collection_item(state: State<'_, AppState>, id: i64, smart: bool) -> AppResult<Option<i64>> {
+    collections::random_item(&state.conn()?, id, smart)
+}
+
+/// 批量编辑（多选后做一件事），可以用 undo_batch 撤销
+#[tauri::command]
+pub async fn batch_apply(state: State<'_, AppState>, item_ids: Vec<i64>, op: BatchOp) -> AppResult<BatchResult> {
+    batch::apply(&state.conn()?, &item_ids, op)
+}
+
+/// 撤销上一次批量操作；没有可以撤销的回传 None
+#[tauri::command]
+pub async fn undo_batch(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    batch::undo(&state.conn()?)
+}
+
+/// 现在有没有可以撤销的批量操作
+#[tauri::command]
+pub async fn pending_undo(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    Ok(batch::pending(&state.conn()?))
 }

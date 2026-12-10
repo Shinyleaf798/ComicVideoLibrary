@@ -65,7 +65,8 @@ fn folder_names_become_tags() {
     assert_eq!(r.items, 5);
     assert_eq!(r.sources_added, 5, "五部都有编号");
     assert_eq!(entity_names(&conn, "author"), vec!["emori uki"]);
-    assert_eq!(entity_names(&conn, "series"), vec!["FGO", "富豪一族"]);
+    assert_eq!(entity_names(&conn, "series"), vec!["富豪一族"], "系列 = 同一部作品分好几集");
+    assert_eq!(entity_names(&conn, "parody"), vec!["FGO"], "作品 = 出自哪部动漫 / 游戏");
     assert_eq!(entity_names(&conn, "character"), vec!["源赖光"]);
     assert_eq!(entity_names(&conn, "tag"), vec!["NTR"]);
     // emori uki 用在两部作品上
@@ -190,4 +191,76 @@ fn manga_and_video_tags_are_separate() {
     assert_eq!(on_video[0].scope, "video");
     assert_ne!(on_video[0].id, m);
     assert_eq!(catalog::get_entity(&conn, m).unwrap().item_count, 1, "原来那个只剩漫画");
+}
+
+#[test]
+fn migration_7_moves_anime_series_to_parody() {
+    // 模拟升级前（第 6 版）的资料：动漫系列底下的被记成「系列」
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("old.db");
+    {
+        let mut conn = mylibrary_lib::db::open(&path).unwrap();
+        mylibrary_lib::db::migrate(&mut conn).unwrap();
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        // 把 entity 表换回第 6 版的样子（没有 parody）
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE entity;
+             CREATE TABLE entity (id INTEGER PRIMARY KEY,
+                 kind TEXT NOT NULL CHECK (kind IN ('author','series','character','tag','actor','language','category','site')),
+                 scope TEXT NOT NULL DEFAULT 'manga');
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO volume (key, label, last_mount_path, last_seen_at) VALUES ('k', 'HDD', 'X:\\', 0)", []).unwrap();
+        for (i, rel) in ["Seed/nhentai漫画/动漫系列/FGO/a", "Seed/nhentai漫画/作者系列/x/富豪一族/b"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO item (id, kind, fingerprint, volume_id, rel_path, name, format, size, mtime, added_at)
+                 VALUES (?1, 'manga', ?2, 1, ?3, 'n', 'folder', 1, 0, 0)",
+                (i as i64 + 1, format!("fp{i}"), rel),
+            )
+            .unwrap();
+            conn.execute("INSERT INTO entity (id, kind) VALUES (?1, 'series')", [i as i64 + 1]).unwrap();
+            conn.execute(
+                "INSERT INTO entity_name (entity_id, lang, value, value_norm) VALUES (?1, 'en', ?2, ?2)",
+                (i as i64 + 1, ["FGO", "富豪一族"][i]),
+            )
+            .unwrap();
+            conn.execute("INSERT INTO item_entity (item_id, entity_id) VALUES (?1, ?1)", [i as i64 + 1]).unwrap();
+        }
+    }
+    let mut conn = mylibrary_lib::db::open(&path).unwrap();
+    mylibrary_lib::db::migrate(&mut conn).unwrap();
+    let kind = |id: i64| -> String { conn.query_row("SELECT kind FROM entity WHERE id = ?1", [id], |r| r.get(0)).unwrap() };
+    assert_eq!(kind(1), "parody", "动漫系列底下的 → 作品");
+    assert_eq!(kind(2), "series", "作者底下的系列不动");
+    let names: i64 = conn.query_row("SELECT COUNT(*) FROM entity_name", [], |r| r.get(0)).unwrap();
+    assert_eq!(names, 2, "重建表时名称没有被连带删掉");
+    let links: i64 = conn.query_row("SELECT COUNT(*) FROM item_entity", [], |r| r.get(0)).unwrap();
+    assert_eq!(links, 2);
+    let fk: bool = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0)).unwrap();
+    assert!(fk, "外键检查要重新打开");
+}
+
+#[test]
+fn category_folder_can_be_deeper() {
+    // 用户加的是上一层（E:\Seed），路径是 nhentai漫画/作者系列/…：分类文件夹在第 2 层也要认得
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let paths = AppPaths { db_file: data.join("library.db"), thumbs_dir: data.join("thumbs"), data_dir: data };
+    fs::create_dir_all(&paths.thumbs_dir).unwrap();
+    let mut conn = mylibrary_lib::db::open(&paths.db_file).unwrap();
+    mylibrary_lib::db::migrate(&mut conn).unwrap();
+    let seed = tmp.path().join("Seed");
+    folder(&seed, "nhentai漫画/作者系列/emori uki/#401909 作品", 1);
+    folder(&seed, "nhentai漫画/动漫系列/FGO/#455555 源頼光", 2);
+    let dir_id = library::add_dir(&conn, &seed, "manga").unwrap();
+    let mounts = library::refresh_mounts(&conn).unwrap();
+    let target = library::scan_target(&conn, dir_id, &mounts).unwrap();
+    scan::run(&paths, &Tools::default(), &target, &mounts, &Arc::new(AtomicBool::new(false)), &|_| {});
+
+    let r = mylibrary_lib::folder_tags::import(&conn, dir_id).unwrap();
+    assert_eq!(r.links_added, 2, "{r:?}");
+    assert_eq!(entity_names(&conn, "author"), vec!["emori uki"]);
+    assert_eq!(entity_names(&conn, "parody"), vec!["FGO"]);
 }

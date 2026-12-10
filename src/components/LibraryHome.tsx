@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, CheckSquare } from "lucide-react";
 import { api, errorText, type ItemSummary, type Kind, type SortKey } from "../api";
 import { useSetting } from "../settings";
 import { MangaCard, VideoCard } from "./Cards";
 import { ContinueSection, DEFAULT_HOME, RandomSection, type HomePrefs } from "./HomeSections";
 import Pagination from "./Pagination";
+import BatchBar from "./BatchBar";
 import Segmented from "./Segmented";
 
 const PAGE_SIZE = 60;
@@ -47,6 +49,14 @@ export default function LibraryHome(props: {
   /** query = 这批资料是用什么条件查的：条件变了网格才淡入，扫描中刷新同一页不会一直闪 */
   const [data, setData] = useState<{ items: ItemSummary[]; total: number; query: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // ---------- 多选编辑 ----------
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
+  /** 上一次点的是第几张（Shift 连选的起点） */
+  const lastClicked = useRef<number | null>(null);
+  const [batchMessage, setBatchMessage] = useState<string | null>(null);
+  /** 批量做完要重新查一次（Ctrl+Z 的重新查由 App 的 reloadKey 负责） */
+  const [localReload, setLocalReload] = useState(0);
   /** 刚从详情页回来：资料载入后要捲回原来的位置 */
   const restoreScroll = useRef(scrollMemory.get(kind));
 
@@ -87,7 +97,28 @@ export default function LibraryHome(props: {
     return () => {
       stale = true;
     };
-  }, [kind, page, sort, reloadKey]);
+  }, [kind, page, sort, reloadKey, localReload]);
+
+  // 换到漫画 / 视频的另一边：多选清掉
+  useEffect(() => {
+    setSelecting(false);
+    setSelected([]);
+  }, [kind]);
+
+  /** 点一张封面：多选模式下是勾选（按住 Shift 连选到上一次点的那张） */
+  const pick = (index: number, shift: boolean): void => {
+    const items = data?.items ?? [];
+    const item = items[index];
+    if (!item) return;
+    if (shift && lastClicked.current != null) {
+      const [from, to] = [Math.min(lastClicked.current, index), Math.max(lastClicked.current, index)];
+      const range = items.slice(from, to + 1).map((i) => i.id);
+      setSelected((old) => [...new Set([...old, ...range])]);
+    } else {
+      setSelected((old) => (old.includes(item.id) ? old.filter((x) => x !== item.id) : [...old, item.id]));
+    }
+    lastClicked.current = index;
+  };
 
   const goPage = (n: number): void => {
     setPage(n);
@@ -137,10 +168,29 @@ export default function LibraryHome(props: {
               onChange={(n) => setHome({ columns: { ...home.columns, [kind]: n } })}
             />
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelecting((on) => !on);
+              setSelected([]);
+              setBatchMessage(null);
+            }}
+            aria-pressed={selecting}
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[13px] ${
+              selecting ? "border-accent bg-selected text-ink" : "border-border hover:bg-control"
+            }`}
+          >
+            <CheckSquare className="size-3.5" aria-hidden="true" />
+            多选编辑
+          </button>
         </div>
       </div>
 
       {error && <p className="mb-4 rounded-lg bg-selected px-3 py-2 text-accent-hover">{error}</p>}
+      {selecting && (
+        <p className="mb-4 text-[13px] text-ink-dim">多选模式 · 点封面勾选，按住 Shift 可以连选</p>
+      )}
+      {batchMessage && <p className="mb-4 rounded-lg bg-[#16261b] px-3 py-2 text-[13px] text-online">{batchMessage}</p>}
 
       {data && total === 0 ? (
         <div className="mt-20 flex flex-col items-center gap-4 text-ink-dim">
@@ -156,17 +206,56 @@ export default function LibraryHome(props: {
           style={gridStyle}
           className={`grid animate-fade-in ${columns > 0 ? "" : autoCols} ${kind === "manga" ? "gap-4" : "gap-x-4 gap-y-6"}`}
         >
-          {data?.items.map((item) =>
-            kind === "manga" ? (
-              <MangaCard key={item.id} item={item} onOpen={() => open(item)} />
-            ) : (
-              <VideoCard key={item.id} item={item} onOpen={() => open(item)} />
-            ),
-          )}
+          {data?.items.map((item, index) => {
+            const card =
+              kind === "manga" ? <MangaCard item={item} onOpen={() => open(item)} /> : <VideoCard item={item} onOpen={() => open(item)} />;
+            // 外层一定要 flex-col：卡片是按钮，按钮只有在 flex / grid 里才会被撑满宽度，
+            // 包在普通 div 里会缩成内容的宽度（漫画卡片的内容全是叠上去的，会缩到看不见）
+            if (!selecting) return <div key={item.id} className="flex min-w-0 flex-col">{card}</div>;
+            const on = selected.includes(item.id);
+            // 多选模式：卡片上盖一层透明按钮，点了是勾选，不会打开作品
+            return (
+              <div key={item.id} className={`relative flex min-w-0 flex-col rounded-md ${on ? "outline-3 outline-offset-2 outline-accent" : ""}`}>
+                {card}
+                <button
+                  type="button"
+                  onClick={(e) => pick(index, e.shiftKey)}
+                  aria-pressed={on}
+                  aria-label={`选择 ${item.title}`}
+                  className={`absolute inset-0 z-10 rounded-md ${on ? "bg-accent/15" : "hover:bg-white/5"}`}
+                >
+                  <span
+                    className={`absolute top-2 left-2 flex size-6 items-center justify-center rounded-md border-2 ${
+                      on ? "border-accent bg-accent" : "border-white/70 bg-black/40"
+                    }`}
+                  >
+                    {on && <Check className="size-4 text-white" aria-hidden="true" />}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
       <Pagination page={page} last={Math.ceil(total / PAGE_SIZE)} onPage={goPage} />
+
+      {selecting && (
+        <BatchBar
+          kind={kind}
+          selected={selected}
+          onSelectPage={() => setSelected((old) => [...new Set([...old, ...(data?.items ?? []).map((i) => i.id)])])}
+          onClear={() => setSelected([])}
+          onExit={() => {
+            setSelecting(false);
+            setSelected([]);
+          }}
+          onDone={(message) => {
+            setBatchMessage(message);
+            setLocalReload((n) => n + 1);
+          }}
+        />
+      )}
     </main>
   );
 }

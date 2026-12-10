@@ -4,10 +4,13 @@
 //! 这些路径本身就是分类资料。这里**只读路径**，把它们变成作者 / 系列 / 角色 / 标签，
 //! 不搬、不改任何文件。可以重复执行：已经有的不会再加一次。
 //!
-//! | 作品上面的文件夹（相对加入的目录） | 第二层 | 再下面的每一层 |
+//! 分类文件夹（作者系列 / 动漫系列 / 标签系列）**在路径的哪一层都可以**：
+//! 加进来的是 `E:\Seed`（路径是 `nhentai漫画/作者系列/…`）或 `E:\Seed\nhentai漫画` 都认得。
+//!
+//! | 分类文件夹 | 它的下一层 | 再下面的每一层（到作品之前） |
 //! | --- | --- | --- |
 //! | `作者系列` | 作者 | 系列 |
-//! | `动漫系列` | 系列 | 角色 |
+//! | `动漫系列` | 作品（出自哪部动漫 / 游戏） | 角色 |
 //! | `标签系列` | 标签 | 系列 |
 //! | 其他（`Other` 等） | — | — |
 //!
@@ -23,7 +26,7 @@ use crate::names::guess_lang;
 /// 第一层文件夹名 → (第二层是什么, 再下面是什么, 第二层是英文字母时当成哪种语言)
 const RULES: &[(&str, &str, &str, &str)] = &[
     ("作者系列", "author", "series", "ja-Latn"),
-    ("动漫系列", "series", "character", "en"),
+    ("动漫系列", "parody", "character", "en"),
     ("标签系列", "tag", "series", "en"),
 ];
 
@@ -57,9 +60,11 @@ pub fn import(conn: &Connection, dir_id: i64) -> AppResult<FolderTagResult> {
     let items: Vec<(i64, String, String)> = {
         let mut stmt = conn.prepare(
             "SELECT id, rel_path, name FROM item
-             WHERE volume_id = ?1 AND (?2 = '' OR substr(rel_path, 1, length(?2) + 1) = ?2 || '/')",
+             WHERE volume_id = ?1 AND kind = ?3 AND hidden = 0
+               AND (?2 = '' OR substr(rel_path, 1, length(?2) + 1) = ?2 || '/')",
         )?;
-        let rows = stmt.query_map(params![volume_id, dir_rel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        // 只看这个目录的那一种（漫画目录底下另外加了视频目录时，视频不算）
+        let rows = stmt.query_map(params![volume_id, dir_rel, scope], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect::<Result<_, _>>()?
     };
 
@@ -73,12 +78,15 @@ pub fn import(conn: &Connection, dir_id: i64) -> AppResult<FolderTagResult> {
         let segs: Vec<&str> = inside.split('/').collect();
         let folders = &segs[..segs.len().saturating_sub(1)];
 
-        if let Some((_, first_kind, deeper_kind, latin)) = folders.first().and_then(|f| RULES.iter().find(|r| r.0 == *f)) {
+        // 找分类文件夹在哪一层（例如 nhentai漫画/作者系列/… 的第 2 层），从那里往下套规则
+        let found = folders.iter().enumerate().find_map(|(at, f)| RULES.iter().find(|r| r.0 == *f).map(|rule| (at, rule)));
+        if let Some((at, (_, first_kind, deeper_kind, latin))) = found {
+            let below = &folders[at + 1..];
             let mut wanted: Vec<(&str, &str, &str)> = Vec::new();
-            if let Some(second) = folders.get(1) {
+            if let Some(second) = below.first() {
                 wanted.push((first_kind, second, guess_lang(second, latin)));
             }
-            for deeper in folders.iter().skip(2) {
+            for deeper in below.iter().skip(1) {
                 wanted.push((deeper_kind, deeper, guess_lang(deeper, "en")));
             }
             for (kind, value, lang) in wanted {

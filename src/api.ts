@@ -102,7 +102,8 @@ export interface ScanProgress {
 
 /** 名称的语言：zh 中文、ja 日文、en 英文、ja-Latn 罗马字 */
 export type Lang = "zh" | "ja" | "en" | "ja-Latn";
-export type EntityKind = "author" | "series" | "character" | "tag" | "actor" | "language" | "category" | "site";
+/** parody =「作品」（出自哪部动漫 / 游戏）；series =「系列」（同一部作品分好几集） */
+export type EntityKind = "author" | "parody" | "series" | "character" | "tag" | "actor" | "language" | "category" | "site";
 
 export interface EntityName {
   id: number;
@@ -155,6 +156,41 @@ export interface FolderTagResult {
   linksAdded: number;
   sourcesAdded: number;
 }
+
+// ---------------------------------------------------------------- M5：筛选、收藏夹、批量编辑
+
+/** 多条件筛选的条件（智能收藏夹存的也是这个） */
+export interface FilterQuery {
+  kind: Kind;
+  include: number[];
+  exclude: number[];
+  /** all = 全部满足；kindAny = 同类任一满足（不同类之间仍需全部满足） */
+  mode: "all" | "kindAny";
+  minDurationS?: number | null;
+  maxDurationS?: number | null;
+  /** 画质：短边至少几像素 */
+  minHeight?: number | null;
+  hasMarkers?: boolean;
+}
+
+export interface CollectionInfo {
+  id: number;
+  /** true = 智能收藏夹（存的是筛选条件） */
+  smart: boolean;
+  kind: Kind;
+  name: string;
+  itemCount: number;
+  coverIds: number[];
+  query: FilterQuery | null;
+  position: number;
+}
+
+export type BatchOp =
+  | { op: "addEntities"; entityIds: number[] }
+  | { op: "removeEntities"; entityIds: number[] }
+  | { op: "addToCollections"; collectionIds: number[] }
+  | { op: "setLanguage"; entityId: number }
+  | { op: "hide" };
 
 export interface AppInfo {
   version: string;
@@ -225,6 +261,30 @@ export const api = {
   search: (query: string, kind: Kind, limit = 300) =>
     invoke<{ entities: EntityHit[]; items: SearchItem[] }>("search", { query, kind, limit }),
   importFolderTags: (dirId: number) => invoke<FolderTagResult>("import_folder_tags", { dirId }),
+
+  getEntities: (ids: number[]) => invoke<Entity[]>("get_entities", { ids }),
+  filterItems: (query: FilterQuery, sort: SortKey, page: number, pageSize: number) =>
+    invoke<{ items: ItemSummary[]; total: number }>("filter_items", { query, sort, page, pageSize }),
+  listCollections: (kind: Kind) => invoke<CollectionInfo[]>("list_collections", { kind }),
+  createCollection: (kind: Kind, name: string) => invoke<number>("create_collection", { kind, name }),
+  createSmartCollection: (name: string, query: FilterQuery) => invoke<number>("create_smart_collection", { name, query }),
+  updateSmartCollection: (id: number, query: FilterQuery) => invoke<void>("update_smart_collection", { id, query }),
+  renameCollection: (id: number, smart: boolean, name: string) => invoke<void>("rename_collection", { id, smart, name }),
+  deleteCollection: (id: number, smart: boolean) => invoke<void>("delete_collection", { id, smart }),
+  reorderCollections: (order: { id: number; smart: boolean }[]) => invoke<void>("reorder_collections", { order }),
+  itemCollections: (itemId: number) => invoke<number[]>("item_collections", { itemId }),
+  setItemCollection: (itemId: number, collectionId: number, member: boolean) =>
+    invoke<void>("set_item_collection", { itemId, collectionId, member }),
+  collectionItems: (id: number, sort: SortKey | "collection", page: number, pageSize: number) =>
+    invoke<{ items: ItemSummary[]; total: number }>("collection_items", { id, sort, page, pageSize }),
+  removeFromCollection: (collectionId: number, itemIds: number[]) =>
+    invoke<void>("remove_from_collection", { collectionId, itemIds }),
+  randomCollectionItem: (id: number, smart: boolean) => invoke<number | null>("random_collection_item", { id, smart }),
+  batchApply: (itemIds: number[], op: BatchOp) =>
+    invoke<{ label: string; changed: number }>("batch_apply", { itemIds, op }),
+  /** 撤销上一次批量操作，回传撤销的是什么（没有可以撤销的是 null） */
+  undoBatch: () => invoke<string | null>("undo_batch"),
+  pendingUndo: () => invoke<string | null>("pending_undo"),
 
   getSettings: () => invoke<Record<string, unknown>>("get_settings"),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),

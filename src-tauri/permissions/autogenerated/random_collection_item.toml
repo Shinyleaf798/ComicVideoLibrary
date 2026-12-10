@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-random-collection-item"
+description = "Enables the random_collection_item command without any pre-configured scope."
+commands.allow = ["random_collection_item"]
+
+[[permission]]
+identifier = "deny-random-collection-item"
+description = "Denies the random_collection_item command without any pre-configured scope."
+commands.deny = ["random_collection_item"]

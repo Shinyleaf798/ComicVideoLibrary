@@ -13,7 +13,10 @@ Windows 桌面软件（**Tauri 2 + React + TypeScript + Tailwind**，后端 Rust
   统一写法 + 自动罗马字（names.rs）、名称和标签（catalog.rs）、搜索（search.rs）、从文件夹名生成标签（folder_tags.rs）、
   详情页显示 / 编辑（ItemNames、EditNamesDialog）、标签管理页（TagsPage）、名称显示顺序。
   注意：这个环境的 cargo 要关掉沙盒才连得上 crates.io（lindera 词典下载也要）。
-- 下一步：M5 筛选与收藏（多条件筛选、收藏夹、智能收藏夹、批量编辑与撤销）。
+- M5 筛选与收藏：做完，用户测过（2026-12-10）。多条件筛选（filter.rs、FilterPage）、收藏夹 / 智能收藏夹
+  （collections.rs、CollectionsPage、AddToCollection）、首页多选批量编辑 + Ctrl+Z 撤销（batch.rs、BatchBar）、
+  从库里移除（`item.hidden`，第 6 版资料库）。搜索框打 `作者:某人  -标签:全彩` 会直接打开筛选页。
+- 下一步：M6 来源与资料（来源识别、按编号抓取、导入预览）。
 
 ## 常用命令
 ```
@@ -55,8 +58,15 @@ npm run typecheck
 - **漫画和视频的标签分开**（用户决定，2026-12-10）：`entity.scope` = manga / video，同名也是两个标签。
   新建、查找、提示、合并都要带 scope；漫画的标签不能连到视频上（`catalog::link` 会拒绝）。
   第 5 版以前共用的，开软件时 `catalog::split_mixed_scopes` 会拆开。
+- **所有列出作品的查询都要加 `i.hidden = 0`**（从库里移除的作品）。只有 `get_item`（打开单一作品）不过滤。
+- 批量编辑的撤销只记最后一次（setting 的 `undo_batch`，前端设不到）。Ctrl+Z 在 App.tsx，焦点在输入框时让给输入框。
+- 筛选页改条件用 `replace(view)`（不多记一笔历史）；详情页的标签点了是「选取」，再「同时搜索这 N 个条件」。
+- 种类 **parody =「作品」**（出自哪部动漫 / 游戏，例如 FGO）和 **series =「系列」**（同一部作品分好几集）分开（用户决定，2026-12-10）。
+  M6 从 nhentai 抓的 parodies 填到「作品」。第 7 版资料库用 `-- @foreign_keys_off` 重建了 entity 表（db.rs 有说明）。
+- **不用「语言」「分类」**（用户决定，2026-12-10：只收中文作品）。界面不显示（`names.ts` 的 `KINDS_FOR`），
+  批量编辑也没有「设置语言」；数据库和后端还认得这两种（batch.rs 的 SetLanguage 留着没用）。M6 抓资料时跳过语言；nhentai 的分类（同人志、商业漫画…）要的话当成普通「标签」填，不另开种类（到 M6 再跟用户确认）。
 - 从文件夹名生成标签的规则表在 `folder_tags.rs` 的 `RULES`（作者系列 / 动漫系列 / 标签系列）。
-  已知不完美：「动漫系列/某作品/下一层」一律当角色，其实有些是作者 / 社团 —— 目前只能在标签管理页删掉重建（还不能改种类）。
+  已知不完美：「动漫系列/某作品/下一层」一律当角色（「动漫系列/X」本身是「作品」），其实有些是作者 / 社团 —— 目前只能在标签管理页删掉重建（还不能改种类）。
 - 视频：悬停预览是 12 帧雪碧图 `thumbs/sprites/<指纹>.jpg`（扫描时做；没有的话 `media://sprite/{id}` 第一次要时当场做）。
   做法是 12 次「先 -ss 跳过去再截一帧」，不用 fps+tile（那样要解码整部片）。时间标记截图在 `thumbs/markers/<id>.jpg`。
   视频设置（步长、音量、标记列表展开）存在设置的 `video`。相关视频暂时是「同一个文件夹」，M4/M5 后改成按共同标签。

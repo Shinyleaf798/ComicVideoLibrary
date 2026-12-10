@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Sparkles, Trash2, X } from "lucide-react";
 import { api, errorText, type Entity, type EntityKind, type EntityName, type Kind, type Lang, type NameInput } from "../api";
-import { KIND_LABEL, LANG_LABEL, TAG_PAGE_KINDS, displayName, useNameOrder } from "../names";
+import { KIND_HINT, KIND_LABEL, LANG_LABEL, TAG_PAGE_KINDS, displayName, useNameOrder } from "../names";
 import Modal from "./Modal";
 import Segmented from "./Segmented";
 
@@ -20,9 +20,10 @@ export default function TagsPage(props: {
   /** 一开始看哪一边（跟着顶栏现在是漫画还是视频） */
   scope: Kind;
   onScope: (scope: Kind) => void;
-  onSearch: (query: string) => void;
+  /** 点作品数：按这个标签筛选 */
+  onOpenEntity: (entity: Entity) => void;
 }): React.JSX.Element {
-  const { scope, onScope, onSearch } = props;
+  const { scope, onScope, onOpenEntity } = props;
   const [all, setAll] = useState<Entity[] | null>(null);
   const kinds = TAG_PAGE_KINDS[scope];
   const [kind, setKind] = useState<EntityKind>(kinds[0] ?? "tag");
@@ -123,6 +124,7 @@ export default function TagsPage(props: {
             <span className="text-sm font-normal text-ink-dim">
               {counts.get(kind) ?? 0} {unit}
             </span>
+            {KIND_HINT[kind] && <span className="block text-xs font-normal text-ink-dim">{KIND_HINT[kind]}</span>}
           </h1>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -233,7 +235,7 @@ export default function TagsPage(props: {
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
-                        onClick={() => onSearch(displayName(e, order))}
+                        onClick={() => onOpenEntity(e)}
                         title="看这些作品"
                         className="text-accent hover:text-accent-hover"
                       >

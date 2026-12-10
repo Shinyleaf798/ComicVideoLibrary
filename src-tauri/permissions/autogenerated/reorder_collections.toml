@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reorder-collections"
+description = "Enables the reorder_collections command without any pre-configured scope."
+commands.allow = ["reorder_collections"]
+
+[[permission]]
+identifier = "deny-reorder-collections"
+description = "Denies the reorder_collections command without any pre-configured scope."
+commands.deny = ["reorder_collections"]

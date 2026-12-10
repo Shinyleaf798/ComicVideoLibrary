@@ -298,16 +298,63 @@ const MIGRATIONS: &[&str] = &[
     UPDATE entity SET scope = 'video' WHERE kind = 'actor' AND id NOT IN (SELECT entity_id FROM item_entity);
     CREATE INDEX entity_scope_kind ON entity(scope, kind);
     "#,
+    // 6：M5 —「从库里移除（不删文件）」= 藏起来。不能真的删掉那一条：下次扫描又会把它加回来。
+    // 藏起来的作品所有列表、搜索、筛选都看不到；批量编辑的 Ctrl+Z 可以拿回来
+    r#"
+    ALTER TABLE item ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    "#,
+    // 7：新种类「作品」（parody：出自哪部动漫 / 游戏，例如 FGO），和「系列」（同一部作品分好几集）分开
+    // （用户决定，2026-12-10）。种类有 CHECK 限定，SQLite 改不了，只能照官方做法重建 entity 表。
+    // 旧资料：连着「动漫系列/…」底下作品的「系列」，其实是作品 → 改成 parody
+    r#"
+    -- @foreign_keys_off
+    CREATE TABLE entity_new (
+        id    INTEGER PRIMARY KEY,
+        kind  TEXT NOT NULL CHECK (kind IN ('author', 'parody', 'series', 'character', 'tag', 'actor', 'language', 'category', 'site')),
+        scope TEXT NOT NULL DEFAULT 'manga' CHECK (scope IN ('manga', 'video'))
+    );
+    INSERT INTO entity_new (id, kind, scope) SELECT id, kind, scope FROM entity;
+    DROP TABLE entity;
+    ALTER TABLE entity_new RENAME TO entity;
+    CREATE INDEX entity_kind ON entity(kind);
+    CREATE INDEX entity_scope_kind ON entity(scope, kind);
+    UPDATE entity SET kind = 'parody'
+     WHERE kind = 'series'
+       AND id IN (SELECT ie.entity_id FROM item_entity ie JOIN item i ON i.id = ie.item_id
+                  WHERE i.rel_path LIKE '动漫系列/%' OR i.rel_path LIKE '%/动漫系列/%');
+    "#,
 ];
+
+/// 脚本里有这一行 = 要重建一张被别的表引用的表：执行期间关掉外键检查（SQLite 官方的改表做法），
+/// 不然 DROP 旧表时会把引用它的资料一起删掉。做完再打开、检查一次外键都还对得上
+const FOREIGN_KEYS_OFF: &str = "-- @foreign_keys_off";
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     let done: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(done as usize) {
+        // foreign_keys 只能在交易外面切换
+        let fk_off = sql.contains(FOREIGN_KEYS_OFF);
+        if fk_off {
+            conn.pragma_update(None, "foreign_keys", "OFF")?;
+        }
         // 一个脚本连同版本号在同一个交易里：要嘛整个成功，要嘛什么都没变
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        if fk_off {
+            // 重建完检查：有对不上的外键就整个放弃（交易不提交，资料保持原样）
+            let broken: i64 = tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+            if broken > 0 {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                    Some(format!("第 {} 版资料库升级后有 {broken} 个外键对不上", index + 1)),
+                ));
+            }
+        }
         tx.pragma_update(None, "user_version", (index + 1) as i64)?;
         tx.commit()?;
+        if fk_off {
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+        }
     }
     Ok(())
 }

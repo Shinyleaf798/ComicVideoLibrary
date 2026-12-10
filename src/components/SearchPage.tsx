@@ -18,9 +18,11 @@ export default function SearchPage(props: {
   kind: Kind;
   onKind: (kind: Kind) => void;
   onSearch: (query: string) => void;
+  /** 点标签卡片：按这个标签筛选（比用名称再搜一次准） */
+  onOpenEntity: (entity: EntityHit) => void;
   onOpen: (item: SearchItem) => void;
 }): React.JSX.Element {
-  const { query, kind, onKind, onSearch, onOpen } = props;
+  const { query, kind, onKind, onOpenEntity, onOpen } = props;
   const [result, setResult] = useState<{ entities: EntityHit[]; items: SearchItem[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [order] = useNameOrder();
@@ -77,7 +79,7 @@ export default function SearchPage(props: {
                 <button
                   key={e.id}
                   type="button"
-                  onClick={() => onSearch(name)}
+                  onClick={() => onOpenEntity(e)}
                   className="flex flex-col gap-2.5 rounded-[10px] border border-control bg-panel p-3 text-left hover:border-border"
                 >
                   <span className="flex items-baseline gap-2">

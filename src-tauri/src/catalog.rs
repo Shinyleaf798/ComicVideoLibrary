@@ -19,7 +19,8 @@ use crate::names::{self, norm, romaji_of, LANGS};
 pub const SCOPES: &[&str] = &["manga", "video"];
 
 /// 实体的种类
-pub const ENTITY_KINDS: &[&str] = &["author", "series", "character", "tag", "actor", "language", "category", "site"];
+/// parody =「作品」：出自哪部动漫 / 游戏（FGO）；series =「系列」：同一部作品分好几集（富豪一族 1～6）
+pub const ENTITY_KINDS: &[&str] = &["author", "parody", "series", "character", "tag", "actor", "language", "category", "site"];
 
 /// 默认的显示语言顺序：中文 → 日文 → 罗马字 → 英文（设置里可以改，例如改成 nhentai 那样罗马字优先）
 pub const DEFAULT_ORDER: &[&str] = &["zh", "ja", "ja-Latn", "en"];
@@ -260,7 +261,9 @@ pub fn find_or_create(conn: &Connection, scope: &str, kind: &str, value: &str, l
 /// 读一批实体（连名称和作品数）
 fn load_entities(conn: &Connection, where_sql: &str, args: &[&dyn rusqlite::ToSql]) -> AppResult<Vec<Entity>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT e.id, e.kind, (SELECT COUNT(*) FROM item_entity ie WHERE ie.entity_id = e.id), e.scope
+        "SELECT e.id, e.kind,
+                (SELECT COUNT(*) FROM item_entity ie JOIN item i ON i.id = ie.item_id WHERE ie.entity_id = e.id AND i.hidden = 0),
+                e.scope
          FROM entity e {where_sql}"
     ))?;
     let mut entities: Vec<Entity> = stmt

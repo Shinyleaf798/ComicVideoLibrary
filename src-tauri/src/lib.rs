@@ -20,8 +20,11 @@ mod commands;
 mod protocol;
 // 下面这些是 pub：examples/ 和以后的 tests/ 要直接用（不经过 Tauri）
 pub mod db;
+pub mod batch;
 pub mod catalog;
+pub mod collections;
 pub mod error;
+pub mod filter;
 pub mod fingerprint;
 pub mod folder_tags;
 pub mod library;
@@ -92,6 +95,23 @@ pub fn run() {
             commands::regen_romaji,
             commands::search,
             commands::import_folder_tags,
+            commands::get_entities,
+            commands::filter_items,
+            commands::list_collections,
+            commands::create_collection,
+            commands::create_smart_collection,
+            commands::update_smart_collection,
+            commands::rename_collection,
+            commands::delete_collection,
+            commands::reorder_collections,
+            commands::item_collections,
+            commands::set_item_collection,
+            commands::collection_items,
+            commands::remove_from_collection,
+            commands::random_collection_item,
+            commands::batch_apply,
+            commands::undo_batch,
+            commands::pending_undo,
         ])
         .setup(|app| {
             volume::quiet_errors();

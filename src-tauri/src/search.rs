@@ -22,6 +22,7 @@ use crate::names;
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
         "author" => "作者",
+        "parody" => "作品",
         "series" => "系列",
         "character" => "角色",
         "tag" => "标签",
@@ -95,7 +96,7 @@ pub fn search(conn: &Connection, query: &str, kind: &str, limit: usize) -> AppRe
     if let Some(number) = number_of(query) {
         let mut stmt = conn.prepare(
             "SELECT s.item_id, COALESCE((SELECT value FROM entity_name WHERE entity_id = s.site_entity_id ORDER BY is_alias LIMIT 1), '来源')
-             FROM source s JOIN item i ON i.id = s.item_id WHERE i.kind = ?1 AND s.external_id = ?2",
+             FROM source s JOIN item i ON i.id = s.item_id WHERE i.kind = ?1 AND i.hidden = 0 AND s.external_id = ?2",
         )?;
         let rows: Vec<(i64, String)> = stmt.query_map([kind, number], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         for (id, site) in rows {
@@ -109,7 +110,7 @@ pub fn search(conn: &Connection, query: &str, kind: &str, limit: usize) -> AppRe
     // ---- 2. 作品本身的名称：标题（四语言）、文件名 ----
     {
         let mut stmt = conn.prepare(
-            "SELECT t.item_id, t.lang, t.value_norm FROM item_title t JOIN item i ON i.id = t.item_id WHERE i.kind = ?1",
+            "SELECT t.item_id, t.lang, t.value_norm FROM item_title t JOIN item i ON i.id = t.item_id WHERE i.kind = ?1 AND i.hidden = 0",
         )?;
         let rows: Vec<(i64, String, String)> =
             stmt.query_map([kind], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
@@ -118,7 +119,7 @@ pub fn search(conn: &Connection, query: &str, kind: &str, limit: usize) -> AppRe
                 push(&mut items, id, format!("匹配：{}", lang_label(Some(&lang), false)));
             }
         }
-        let mut stmt = conn.prepare("SELECT id, name_norm FROM item WHERE kind = ?1 AND name_norm IS NOT NULL ORDER BY added_at DESC")?;
+        let mut stmt = conn.prepare("SELECT id, name_norm FROM item WHERE kind = ?1 AND hidden = 0 AND name_norm IS NOT NULL ORDER BY added_at DESC")?;
         let rows: Vec<(i64, String)> = stmt.query_map([kind], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         for (id, value) in rows {
             if hit(&groups, &value) {
@@ -145,7 +146,7 @@ pub fn search(conn: &Connection, query: &str, kind: &str, limit: usize) -> AppRe
         // 只列出「这一边」（漫画或视频）有作品的
         let mut stmt = conn.prepare(
             "SELECT i.id FROM item_entity ie JOIN item i ON i.id = ie.item_id
-             WHERE ie.entity_id = ?1 AND i.kind = ?2 ORDER BY i.has_thumb DESC, i.added_at DESC",
+             WHERE ie.entity_id = ?1 AND i.kind = ?2 AND i.hidden = 0 ORDER BY i.has_thumb DESC, i.added_at DESC",
         )?;
         let item_ids: Vec<i64> = stmt.query_map((entity.id, kind), |r| r.get(0))?.collect::<Result<_, _>>()?;
         if item_ids.is_empty() {

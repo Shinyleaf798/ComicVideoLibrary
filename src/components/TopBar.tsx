@@ -4,7 +4,7 @@ import type { Kind, LibraryDir } from "../api";
 
 /**
  * 顶栏（设计稿 Main.dc.html 的 header）。
- * 「收藏夹 / 统计」先放着、点不了，对应的里程碑做到时再接上。
+ * 「统计」先放着、点不了，M7 再接上。
  */
 export default function TopBar(props: {
   kind: Kind;
@@ -16,15 +16,18 @@ export default function TopBar(props: {
   onSettings: () => void;
   tagsOpen: boolean;
   onTags: () => void;
+  collectionsOpen: boolean;
+  onCollections: () => void;
   /** 现在的搜索词（在搜索页时显示在框里） */
   query: string;
   onSearch: (query: string) => void;
 }): React.JSX.Element {
-  const { kind, onKind, dirs, onOpenLibrary, settingsOpen, onSettings, tagsOpen, onTags, query, onSearch } = props;
+  const { kind, onKind, dirs, onOpenLibrary, settingsOpen, onSettings, tagsOpen, onTags, collectionsOpen, onCollections, query, onSearch } =
+    props;
   const [text, setText] = useState(query);
   // 换了搜索词（例如点了搜索结果里的标签）框里跟着变
   useEffect(() => setText(query), [query]);
-  const otherPage = settingsOpen || tagsOpen;
+  const otherPage = settingsOpen || tagsOpen || collectionsOpen;
   // 同一块硬盘上可能有好几个目录：按硬盘合并
   const volumes = [...new Map(dirs.map((d) => [d.volumeId, d])).values()];
   const offline = volumes.filter((v) => !v.online);
@@ -63,7 +66,16 @@ export default function TopBar(props: {
         >
           标签
         </button>
-        {later("收藏夹", "M5")}
+        <button
+          type="button"
+          onClick={onCollections}
+          aria-current={collectionsOpen ? "page" : undefined}
+          className={`border-b-2 px-3.5 py-2.5 ${
+            collectionsOpen ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+          }`}
+        >
+          收藏夹
+        </button>
       </nav>
       <form
         role="search"

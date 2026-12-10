@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pending-undo"
+description = "Enables the pending_undo command without any pre-configured scope."
+commands.allow = ["pending_undo"]
+
+[[permission]]
+identifier = "deny-pending-undo"
+description = "Denies the pending_undo command without any pre-configured scope."
+commands.deny = ["pending_undo"]

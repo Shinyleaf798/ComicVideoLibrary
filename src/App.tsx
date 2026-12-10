@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, onScanProgress, type Kind, type LibraryDir, type ScanProgress } from "./api";
+import { api, errorText, onScanProgress, type FilterQuery, type Kind, type LibraryDir, type ScanProgress } from "./api";
+import CollectionsPage from "./components/CollectionsPage";
+import FilterPage from "./components/FilterPage";
+import { typingIn } from "./keys";
+import { parseConditions } from "./names";
 import LibraryDialog from "./components/LibraryDialog";
 import LibraryHome from "./components/LibraryHome";
 import MangaDetail from "./components/MangaDetail";
@@ -18,7 +22,10 @@ type View =
   | { name: "video"; id: number }
   | { name: "settings" }
   | { name: "tags" }
-  | { name: "search"; q: string };
+  | { name: "collections" }
+  | { name: "search"; q: string }
+  /** 多条件筛选；从智能收藏夹打开的带着它的 id 和名字 */
+  | { name: "filter"; query: FilterQuery; smartId?: number; smartName?: string };
 
 /**
  * 「上一页」用浏览器自己的历史记录（history.pushState）：每换一个画面就记一笔，
@@ -65,6 +72,16 @@ export default function App(): React.JSX.Element {
     [kind],
   );
 
+  /** 改现在这个画面（不多记一笔历史）：筛选页改条件时用，不然改一个条件就要多按一次返回 */
+  const replace = useCallback(
+    (next: View) => {
+      const place = currentPlace();
+      window.history.replaceState({ view: next, kind, reader: null, index: place?.index ?? 0 } satisfies Place, "");
+      setView(next);
+    },
+    [kind],
+  );
+
   /** 返回上一个画面；已经是第一笔就回首页 */
   const back = useCallback(() => {
     if ((currentPlace()?.index ?? 0) > 0) window.history.back();
@@ -75,7 +92,7 @@ export default function App(): React.JSX.Element {
   const viewKey = (v: View, k: Kind): string =>
     v.name === "home"
       ? `home-${k}`
-      : v.name === "settings" || v.name === "tags"
+      : v.name === "settings" || v.name === "tags" || v.name === "collections" || v.name === "filter"
         ? v.name
         : v.name === "search"
           ? `search-${k}-${v.q}`
@@ -133,6 +150,52 @@ export default function App(): React.JSX.Element {
 
   const scanning = scan?.phase === "discover" || scan?.phase === "process";
 
+  // ---------- 提示（右下角，几秒后消失） ----------
+  const [toast, setToast] = useState<string | null>(null);
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast((t) => (t === text ? null : t)), 3500);
+  }, []);
+
+  // ---------- Ctrl+Z：撤销上一次批量操作（焦点在输入框时不管，让输入框自己撤销） ----------
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || event.shiftKey || typingIn(event.target)) return;
+      event.preventDefault();
+      api.undoBatch().then(
+        (label) => {
+          showToast(label ? `已撤销：${label}` : "没有可以撤销的批量操作");
+          if (label) setReloadKey((k) => k + 1);
+        },
+        (e: unknown) => showToast(errorText(e)),
+      );
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showToast]);
+
+  // ---------- 搜索框：普通搜索，或筛选写法（作者:某人  -标签:全彩） ----------
+  const [filterSyntax, setFilterSyntax] = useState("");
+  const onSearch = useCallback(
+    async (text: string) => {
+      const conditions = parseConditions(text);
+      if (!conditions) return go({ name: "search", q: text });
+      const include: number[] = [];
+      const exclude: number[] = [];
+      for (const c of conditions) {
+        const [found] = await api.suggestEntities(kind, c.kind, c.value, 1);
+        if (!found) {
+          showToast(`找不到「${c.value}」，改用普通搜索`);
+          return go({ name: "search", q: text });
+        }
+        (c.exclude ? exclude : include).push(found.id);
+      }
+      go({ name: "filter", query: { kind, include, exclude, mode: "all" } });
+    },
+    [go, kind, showToast],
+  );
+  const openFilter = (query: FilterQuery): void => go({ name: "filter", query }, query.kind);
+
   return (
     <div className="min-h-full">
       <TopBar
@@ -144,23 +207,46 @@ export default function App(): React.JSX.Element {
         onSettings={() => go({ name: "settings" })}
         tagsOpen={view.name === "tags"}
         onTags={() => go({ name: "tags" })}
-        query={view.name === "search" ? view.q : ""}
-        onSearch={(q) => go({ name: "search", q })}
+        collectionsOpen={view.name === "collections"}
+        onCollections={() => go({ name: "collections" })}
+        query={view.name === "search" ? view.q : view.name === "filter" ? filterSyntax : ""}
+        onSearch={(q) => void onSearch(q)}
       />
       {scan && <ScanBanner progress={scan} onDismiss={() => setScan(null)} />}
 
       {/* key 换了（换页面、切换漫画 / 视频）整页重新淡入 */}
       <div key={viewKey(view, kind)} className="animate-fade-in">
-      {view.name === "search" ? (
+      {view.name === "filter" ? (
+        <FilterPage
+          query={view.query}
+          smartId={view.smartId}
+          smartName={view.smartName}
+          onChange={(query) => replace({ ...view, query })}
+          onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
+          onSyntax={setFilterSyntax}
+        />
+      ) : view.name === "collections" ? (
+        <CollectionsPage
+          scope={kind}
+          onScope={(k) => go({ name: "collections" }, k)}
+          onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
+          onOpenSmart={(c) => c.query && go({ name: "filter", query: c.query, smartId: c.id, smartName: c.name }, c.kind)}
+        />
+      ) : view.name === "search" ? (
         <SearchPage
           query={view.q}
           kind={kind}
           onKind={(k) => go({ name: "search", q: view.q }, k)}
           onSearch={(q) => go({ name: "search", q })}
+          onOpenEntity={(e) => openFilter({ kind: e.scope, include: [e.id], exclude: [], mode: "all" })}
           onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
         />
       ) : view.name === "tags" ? (
-        <TagsPage scope={kind} onScope={(k) => go({ name: "tags" }, k)} onSearch={(q) => go({ name: "search", q })} />
+        <TagsPage
+          scope={kind}
+          onScope={(k) => go({ name: "tags" }, k)}
+          onOpenEntity={(e) => openFilter({ kind: e.scope, include: [e.id], exclude: [], mode: "all" })}
+        />
       ) : view.name === "settings" ? (
         <SettingsPage dirs={dirs} scanning={scanning} onAddDir={() => setShowLibrary(true)} />
       ) : view.name === "video" ? (
@@ -168,7 +254,7 @@ export default function App(): React.JSX.Element {
           id={view.id}
           onBack={back}
           onOpen={(item) => go({ name: "video", id: item.id })}
-          onSearch={(q) => go({ name: "search", q }, "video")}
+          onFilter={openFilter}
         />
       ) : view.name === "manga" ? (
         <MangaDetail
@@ -177,7 +263,7 @@ export default function App(): React.JSX.Element {
           onBack={back}
           onHome={() => go({ name: "home" }, "manga")}
           onRead={(page) => go(view, kind, { id: view.id, page })}
-          onSearch={(q) => go({ name: "search", q }, "manga")}
+          onFilter={openFilter}
         />
       ) : (
         <LibraryHome
@@ -197,6 +283,11 @@ export default function App(): React.JSX.Element {
           // 关阅读器 = 返回上一笔（进度的刷新在 popstate 里做）
           onClose={back}
         />
+      )}
+      {toast && (
+        <div role="status" className="fixed right-6 bottom-6 z-50 animate-fade-in rounded-lg border border-border bg-panel px-4 py-3 text-[13px] shadow-2xl">
+          {toast}
+        </div>
       )}
       {showLibrary && (
         <LibraryDialog

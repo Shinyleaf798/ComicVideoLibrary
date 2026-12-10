@@ -42,6 +42,23 @@
     "allow-save-item-titles",
     "allow-regen-romaji",
     "allow-search",
-    "allow-import-folder-tags"
+    "allow-import-folder-tags",
+    "allow-get-entities",
+    "allow-filter-items",
+    "allow-list-collections",
+    "allow-create-collection",
+    "allow-create-smart-collection",
+    "allow-update-smart-collection",
+    "allow-rename-collection",
+    "allow-delete-collection",
+    "allow-reorder-collections",
+    "allow-item-collections",
+    "allow-set-item-collection",
+    "allow-collection-items",
+    "allow-remove-from-collection",
+    "allow-random-collection-item",
+    "allow-batch-apply",
+    "allow-undo-batch",
+    "allow-pending-undo"
   ]
 }

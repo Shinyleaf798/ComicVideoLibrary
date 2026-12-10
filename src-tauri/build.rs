@@ -46,6 +46,24 @@ const COMMANDS: &[&str] = &[
     "regen_romaji",
     "search",
     "import_folder_tags",
+    // ---- M5：筛选、收藏夹、批量编辑 ----
+    "get_entities",
+    "filter_items",
+    "list_collections",
+    "create_collection",
+    "create_smart_collection",
+    "update_smart_collection",
+    "rename_collection",
+    "delete_collection",
+    "reorder_collections",
+    "item_collections",
+    "set_item_collection",
+    "collection_items",
+    "remove_from_collection",
+    "random_collection_item",
+    "batch_apply",
+    "undo_batch",
+    "pending_undo",
 ];
 
 fn main() {
