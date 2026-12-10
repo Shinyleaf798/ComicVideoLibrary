@@ -67,14 +67,22 @@ export default function BatchBar(props: {
           {action("add", <Tag className="size-3.5" aria-hidden="true" />, "加标签…")}
           {action("remove", <TagsIcon className="size-3.5" aria-hidden="true" />, "移除标签…")}
           {action("collections", <FolderPlus className="size-3.5" aria-hidden="true" />, "加入收藏夹…")}
-          <button
-            type="button"
-            disabled
-            title="M6 再做"
-            className="h-9 rounded-lg border border-border px-3 text-[13px] text-ink-dim opacity-40"
-          >
-            按编号抓取资料
-          </button>
+          {kind === "manga" && (
+            <button
+              type="button"
+              disabled={n === 0}
+              onClick={() =>
+                api.fetchBatch(selected).then(
+                  () => onDone(`开始按编号抓 ${n} ${unit}的资料（顶部有进度，只补空的、不覆盖）`),
+                  (e: unknown) => setError(errorText(e)),
+                )
+              }
+              title="在背景一部一部抓（每部至少间隔 3 秒），只补空的、不覆盖现有的，跳过清单里的 tag 不要"
+              className="h-9 rounded-lg border border-border px-3 text-[13px] enabled:hover:bg-control disabled:opacity-40"
+            >
+              按编号抓取资料
+            </button>
+          )}
           {action("hide", <Trash2 className="size-3.5" aria-hidden="true" />, "从库里移除")}
           <span className="flex-1" />
           <span className="text-xs text-ink-dim">做错了按 Ctrl+Z 撤销上一次</span>

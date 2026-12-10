@@ -35,6 +35,8 @@ pub struct FilterQuery {
     pub min_height: Option<i64>,
     /// 只看有时间标记的
     pub has_markers: bool,
+    /// 只看还没抓到资料的（没有编号、还没抓、上次失败）—— 首页暂时的「还没抓到资料的」按钮用
+    pub unfetched: bool,
 }
 
 /// 筛选条件 → SQL 的 WHERE 片段（接在 `item_select` 后面，作品的别名是 `i`、视频是 `vi`）和参数
@@ -68,6 +70,12 @@ pub fn where_sql(conn: &Connection, q: &FilterQuery) -> AppResult<(String, Vec<V
     if !q.exclude.is_empty() {
         parts.push(format!("NOT {has} IN (SELECT value FROM json_each(?)))"));
         args.push(Value::Text(serde_json::to_string(&q.exclude).unwrap_or_default()));
+    }
+    if q.unfetched {
+        parts.push(
+            "NOT EXISTS (SELECT 1 FROM source s WHERE s.item_id = i.id AND s.fetched_at IS NOT NULL AND s.fetch_error IS NULL)"
+                .to_owned(),
+        );
     }
     if q.kind == "video" {
         if let Some(min) = q.min_duration_s {

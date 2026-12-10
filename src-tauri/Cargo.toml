@@ -38,6 +38,10 @@ thiserror = "2"
 lindera = { version = "7.4", default-features = false, features = ["embed-ipadic"] }
 wana_kana = "5"
 unicode-normalization = "0.1"
+# 按编号抓资料（M6）：同步的小 HTTP 客户端。TLS 用 Windows 自带的 SChannel（native-tls），
+# 不用默认的 aws-lc（在 Windows 上编译还要装 CMake / NASM）
+# 证书用 Windows 系统的证书库验证（和浏览器一样），不用 ureq 自带的那份清单
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 
 [target.'cfg(windows)'.dependencies]
 # 认硬盘：卷序号（GetVolumeInformationW）、网络磁盘对应的共享（WNetGetConnectionW）

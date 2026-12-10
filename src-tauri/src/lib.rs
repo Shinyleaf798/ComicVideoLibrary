@@ -24,6 +24,7 @@ pub mod batch;
 pub mod catalog;
 pub mod collections;
 pub mod error;
+pub mod fetch;
 pub mod filter;
 pub mod fingerprint;
 pub mod folder_tags;
@@ -33,6 +34,7 @@ pub mod names;
 pub mod pages;
 pub mod scan;
 pub mod search;
+pub mod sources;
 pub mod state;
 pub mod tools;
 pub mod volume;
@@ -112,6 +114,17 @@ pub fn run() {
             commands::batch_apply,
             commands::undo_batch,
             commands::pending_undo,
+            commands::list_sources,
+            commands::add_source,
+            commands::remove_source,
+            commands::fetch_proposal,
+            commands::apply_fetch,
+            commands::fetch_batch,
+            commands::cancel_fetch_batch,
+            commands::get_fetch_prefs,
+            commands::open_url,
+            commands::merge_suggestions,
+            commands::fetch_status,
         ])
         .setup(|app| {
             volume::quiet_errors();

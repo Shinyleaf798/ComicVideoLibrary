@@ -35,8 +35,14 @@ export default function TagsPage(props: {
   const [error, setError] = useState<string | null>(null);
   const [order] = useNameOrder();
 
+  /** 「可能是同一个」：中文的（从文件夹来的）和英文的（从网站抓来的）作品完全重叠 */
+  const [suggestions, setSuggestions] = useState<{ keep: Entity; merge: Entity; shared: number }[]>([]);
+  /** 按了「不是」的（这次打开期间不再显示） */
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+
   const load = useCallback(() => {
     api.listEntities(scope).then(setAll, (e: unknown) => setError(errorText(e)));
+    api.mergeSuggestions(scope).then(setSuggestions, console.error);
   }, [scope]);
   useEffect(load, [load]);
   useEffect(() => setSelected([]), [kind, scope]);
@@ -164,6 +170,53 @@ export default function TagsPage(props: {
           </p>
         )}
         {error && <p className="rounded-lg bg-selected px-3 py-2 text-[13px] text-accent-hover">{error}</p>}
+
+        {(() => {
+          const shown = suggestions.filter((x) => !dismissed.has(`${x.keep.id}-${x.merge.id}`));
+          if (shown.length === 0) return null;
+          return (
+            <section className="rounded-lg border border-[#5c4a1f] bg-[#2a2314] px-4 py-3 text-[13px]">
+              <div className="mb-2 font-semibold text-marker">可能是同一个（{shown.length} 组）</div>
+              <p className="mb-2 text-xs text-ink-dim">
+                中文的和英文的，作品完全重叠（多半是从文件夹来的和从网站抓来的）。合并后英文名会留着，搜英文照样找得到。
+              </p>
+              <ul className="flex flex-col gap-1.5">
+                {shown.map((x) => (
+                  <li key={`${x.keep.id}-${x.merge.id}`} className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-control px-1.5 py-0.5 text-[11px] text-ink-dim">{KIND_LABEL[x.keep.kind]}</span>
+                    <span className="font-semibold">「{displayName(x.keep, order)}」</span>
+                    <span className="text-ink-dim">{x.keep.itemCount} 部</span>
+                    <span className="text-ink-dim">←</span>
+                    <span>「{displayName(x.merge, order)}」</span>
+                    <span className="text-ink-dim">
+                      {x.merge.itemCount} 部 · 共同 {x.shared} 部
+                    </span>
+                    <span className="flex-1" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void run(
+                          () => api.mergeEntities(x.keep.id, [x.merge.id]),
+                          `已经把「${displayName(x.merge, order)}」并进「${displayName(x.keep, order)}」`,
+                        )
+                      }
+                      className="h-7 rounded-md bg-accent px-3 text-xs font-semibold text-white hover:brightness-110"
+                    >
+                      合并
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDismissed((d) => new Set(d).add(`${x.keep.id}-${x.merge.id}`))}
+                      className="h-7 rounded-md border border-border px-3 text-xs hover:bg-control"
+                    >
+                      不是
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })()}
 
         {selected.length >= 2 && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#5c2a36] bg-[#3d1f27] px-4 py-2.5 text-[13px]">

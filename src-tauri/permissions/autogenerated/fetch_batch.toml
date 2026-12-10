@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fetch-batch"
+description = "Enables the fetch_batch command without any pre-configured scope."
+commands.allow = ["fetch_batch"]
+
+[[permission]]
+identifier = "deny-fetch-batch"
+description = "Denies the fetch_batch command without any pre-configured scope."
+commands.deny = ["fetch_batch"]

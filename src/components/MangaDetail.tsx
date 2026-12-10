@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, FolderOpen, Star } from "lucide-react";
-import { api, errorText, media, type FilterQuery, type ItemDetail } from "../api";
+import { api, errorText, media, type FilterQuery, type ItemDetail, type ItemSummary, type SourceInfo } from "../api";
 import { formatDate, formatSize } from "../format";
 import AddToCollection from "./AddToCollection";
+import FetchDialog from "./FetchDialog";
+import SourcesSection from "./SourcesSection";
 import ItemNames from "./ItemNames";
 
 /** 「全部页面」一开始先显示几页；页数多的漫画点「显示全部」才全部列出 */
@@ -23,8 +25,14 @@ export default function MangaDetail(props: {
   onRead: (page: number) => void;
   /** 选了几个标签后「同时搜索这 N 个条件」 */
   onFilter: (query: FilterQuery) => void;
+  /** 打开另一部作品（来源重复时的连结） */
+  onOpen: (item: ItemSummary) => void;
 }): React.JSX.Element {
-  const { id, reloadKey, onBack, onHome, onRead, onFilter } = props;
+  const { id, reloadKey, onBack, onHome, onRead, onFilter, onOpen } = props;
+  const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [fetching, setFetching] = useState(false);
+  const [fetchNote, setFetchNote] = useState<string | null>(null);
+  const hasNhentai = sources.some((s) => s.site === "nhentai");
   /** 标题改了：重新查一次作品（大标题跟着变） */
   const [titleVersion, setTitleVersion] = useState(0);
   const [addingToCollection, setAddingToCollection] = useState(false);
@@ -117,7 +125,13 @@ export default function MangaDetail(props: {
             </div>
           </div>
 
-          <ItemNames itemId={item.id} kind="manga" onFilter={onFilter} onTitlesChanged={() => setTitleVersion((v) => v + 1)} />
+          <ItemNames
+            itemId={item.id}
+            kind="manga"
+            onFilter={onFilter}
+            onTitlesChanged={() => setTitleVersion((v) => v + 1)}
+            version={titleVersion}
+          />
 
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 rounded-lg border border-control bg-panel px-4 py-3.5 text-[13px]">
             {info.map(([label, value]) => (
@@ -133,6 +147,7 @@ export default function MangaDetail(props: {
                 {!item.online && <span className="ml-2 text-marker">（{item.missing ? "找不到文件" : "离线"}）</span>}
               </div>
             </div>
+            <SourcesSection itemId={item.id} onChange={setSources} onOpen={onOpen} />
           </div>
 
           <div className="flex flex-wrap gap-2.5">
@@ -165,17 +180,15 @@ export default function MangaDetail(props: {
             >
               ＋ 加入收藏夹
             </button>
-            {[["按编号抓取资料", "M6"]].map(([label, milestone]) => (
-              <button
-                key={label}
-                type="button"
-                disabled
-                title={`${milestone} 再做`}
-                className="h-11 rounded-lg border border-border px-[18px] text-ink-dim opacity-40"
-              >
-                {label}
-              </button>
-            ))}
+            <button
+              type="button"
+              disabled={!hasNhentai}
+              onClick={() => setFetching(true)}
+              title={hasNhentai ? "从 nhentai 抓标题、作者、作品、角色、标签" : "先在「来源」加 nhentai 编号"}
+              className="h-11 rounded-lg border border-border px-[18px] enabled:hover:bg-control disabled:opacity-40"
+            >
+              按编号抓取资料
+            </button>
             <button
               type="button"
               disabled={!item.online}
@@ -187,6 +200,7 @@ export default function MangaDetail(props: {
             </button>
           </div>
           {!item.online && <p className="text-[13px] text-marker">{offlineText}</p>}
+          {fetchNote && <p className="rounded-lg bg-[#16261b] px-3 py-2 text-[13px] text-online">{fetchNote}</p>}
           {error && <p className="rounded-lg bg-selected px-3 py-2 text-accent-hover">{error}</p>}
         </div>
       </div>
@@ -235,6 +249,17 @@ export default function MangaDetail(props: {
         </div>
       )}
       {addingToCollection && <AddToCollection itemId={item.id} kind="manga" onClose={() => setAddingToCollection(false)} />}
+      {fetching && (
+        <FetchDialog
+          itemId={item.id}
+          onClose={() => setFetching(false)}
+          onApplied={(changed) => {
+            setFetching(false);
+            setFetchNote(`从 nhentai 写进了 ${changed} 处`);
+            setTitleVersion((v) => v + 1);
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -14,6 +14,7 @@ import {
   type ActionId,
   type KeyMap,
 } from "../keys";
+import { useFetchPrefs } from "../fetchPrefs";
 import { LANG_LABEL, useNameOrder } from "../names";
 import { useSetting } from "../settings";
 import Segmented from "./Segmented";
@@ -38,6 +39,7 @@ export default function SettingsPage(props: {
       <DisplaySection />
       <ReaderSection />
       <KeysSection />
+      <FetchSection />
       <InfoSection />
     </main>
   );
@@ -451,6 +453,65 @@ function assignKey(map: KeyMap, action: ActionId, name: string, notify: (text: s
   }
   patch[action] = [...current, name];
   return patch;
+}
+
+// ---------------------------------------------------------------- 资料抓取
+
+function FetchSection(): React.JSX.Element {
+  const [prefs, update] = useFetchPrefs();
+  const [text, setText] = useState("");
+  const add = (): void => {
+    const name = text.trim().toLowerCase();
+    if (name && prefs && !prefs.skipTags.some((t) => t.toLowerCase() === name)) update({ skipTags: [...prefs.skipTags, name] });
+    setText("");
+  };
+  return (
+    <Section title="资料抓取">
+      <p className="text-xs text-ink-dim">
+        现在支持 nhentai：按编号抓标题、作者（社团也算作者）、作品、角色、标签。只抓库里已经有的作品；语言和分类不要。
+      </p>
+      <Row label="两次请求之间至少隔" hint="太快会被网站挡；最少 3 秒">
+        <Segmented
+          options={[
+            [3, "3 秒"],
+            [5, "5 秒"],
+            [10, "10 秒"],
+          ]}
+          value={prefs?.interval ?? 3}
+          onChange={(interval) => update({ interval })}
+        />
+      </Row>
+      <div>
+        <div>跳过清单</div>
+        <div className="mt-0.5 mb-2 text-xs text-ink-dim">
+          抓到这些 tag 也不要（nhentai 的英文原名）。抓资料时可以按「以后都跳过」加进来，批量抓完也会让你挑。
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(prefs?.skipTags ?? []).map((t) => (
+            <span key={t} className="flex items-center gap-1 rounded-md bg-control py-0.5 pr-1 pl-2 text-[13px]">
+              {t}
+              <button
+                type="button"
+                onClick={() => prefs && update({ skipTags: prefs.skipTags.filter((x) => x !== t) })}
+                aria-label={`不再跳过 ${t}`}
+                className="rounded p-0.5 text-ink-dim hover:bg-border hover:text-ink"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            placeholder="打 tag 名按 Enter 加进来"
+            aria-label="加进跳过清单"
+            className="h-7 w-48 rounded-md border border-dashed border-border bg-transparent px-2 text-[13px] outline-none focus:border-solid focus:border-accent"
+          />
+        </div>
+      </div>
+    </Section>
+  );
 }
 
 // ---------------------------------------------------------------- 程序信息

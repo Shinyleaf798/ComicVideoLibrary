@@ -16,7 +16,13 @@ Windows 桌面软件（**Tauri 2 + React + TypeScript + Tailwind**，后端 Rust
 - M5 筛选与收藏：做完，用户测过（2026-12-10）。多条件筛选（filter.rs、FilterPage）、收藏夹 / 智能收藏夹
   （collections.rs、CollectionsPage、AddToCollection）、首页多选批量编辑 + Ctrl+Z 撤销（batch.rs、BatchBar）、
   从库里移除（`item.hidden`，第 6 版资料库）。搜索框打 `作者:某人  -标签:全彩` 会直接打开筛选页。
-- 下一步：M6 来源与资料（来源识别、按编号抓取、导入预览）。
+- M6 来源与资料：做完，用户测过一部分、已提交（2026-12-11）；整批抓取还在进行。来源（sources.rs、SourcesSection）、按编号抓取 nhentai
+  （fetch.rs、FetchDialog）、批量抓取（commands::fetch_batch，事件 `fetch://progress`，抓完列出全部 tag 让用户挑跳过）、
+  设置的「资料抓取」（间隔、跳过清单）。扫描时名字开头有编号就自动记成来源。
+  还没做：交接说明的「导入预览」（扫描后勾选再导入）—— 现在扫描直接导入。
+  抓取状态记在 `source.fetched_at` / `fetch_error`（第 8 版）；批量遇到 429 等 60 秒重试一次。
+  **暂时的**：首页（漫画）「还没抓到资料的」按钮（LibraryHome 的 `onlyUnfetched`、FilterQuery 的 `unfetched`），
+  整批抓完、用户说不需要了就拿掉。测试要做旧版资料库用 `db::migrate_to(conn, 版本)`。
 
 ## 常用命令
 ```
@@ -65,6 +71,13 @@ npm run typecheck
   M6 从 nhentai 抓的 parodies 填到「作品」。第 7 版资料库用 `-- @foreign_keys_off` 重建了 entity 表（db.rs 有说明）。
 - **不用「语言」「分类」**（用户决定，2026-12-10：只收中文作品）。界面不显示（`names.ts` 的 `KINDS_FOR`），
   批量编辑也没有「设置语言」；数据库和后端还认得这两种（batch.rs 的 SetLanguage 留着没用）。M6 抓资料时跳过语言；nhentai 的分类（同人志、商业漫画…）要的话当成普通「标签」填，不另开种类（到 M6 再跟用户确认）。
+- nhentai：旧 API（/api/gallery）已停用，用 **v2**：`GET /api/v2/galleries/{id}`，匿名可用，要浏览器 User-Agent。
+  对应：artist、group → 作者；parody → 作品（original →「原创」）；character → 角色；tag → 标签（中文对照在
+  `src-tauri/src/tag_zh.json`，改这里不用改代码）；language、category 不要。冲突不覆盖；跳过清单在 setting `fetch`。
+  名字对不上时（例如 `sousou no frieren` vs 文件夹来的「葬送的福利连」）：同种类里抓到的对不上的只有一个、作品原本的也只有一个
+  → 当成同一个（fetch.rs 的 `pair_with_existing`，作者 / 作品 / 系列 / 角色，标签不猜）。已经重复的在标签页有
+  「可能是同一个」合并建议（catalog::merge_suggestions：一边只有中日文名、一边只有英文 / 罗马字，作品完全重叠）。
+  HTTP 用 ureq + native-tls，证书用 Windows 系统的（`RootCerts::PlatformVerifier`），ureq 自带的根证书清单在这台电脑验证不过。
 - 从文件夹名生成标签的规则表在 `folder_tags.rs` 的 `RULES`（作者系列 / 动漫系列 / 标签系列）。
   已知不完美：「动漫系列/某作品/下一层」一律当角色（「动漫系列/X」本身是「作品」），其实有些是作者 / 社团 —— 目前只能在标签管理页删掉重建（还不能改种类）。
 - 视频：悬停预览是 12 帧雪碧图 `thumbs/sprites/<指纹>.jpg`（扫描时做；没有的话 `media://sprite/{id}` 第一次要时当场做）。

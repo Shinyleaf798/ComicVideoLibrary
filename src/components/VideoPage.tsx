@@ -5,6 +5,7 @@ import { formatDate, formatDuration, formatSize, resolutionLabel } from "../form
 import { actionFor, keyLabel, keyName, typingIn, useKeyMap, type ActionId } from "../keys";
 import { useSetting } from "../settings";
 import AddToCollection from "./AddToCollection";
+import SourcesSection from "./SourcesSection";
 import ItemNames from "./ItemNames";
 import MarkerList from "./MarkerList";
 import Segmented from "./Segmented";
@@ -325,6 +326,7 @@ export default function VideoPage(props: {
             <div className="text-xs text-ink-dim">位置</div>
             <div className="mt-0.5 break-all">{item.location}</div>
           </div>
+          <SourcesSection itemId={item.id} onOpen={onOpen} />
         </div>
 
         <div className="flex flex-wrap gap-2.5">

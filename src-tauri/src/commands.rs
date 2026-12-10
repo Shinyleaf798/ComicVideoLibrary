@@ -413,6 +413,7 @@ const SETTING_KEYS: &[&str] = &[
     "keys",   // 快捷键：{ 动作: [按键, …] }（见前端 src/keys.ts）
     "video",  // 视频：快进 / 后退步长、音量、时间标记列表要不要展开
     "names",  // 名称显示语言顺序：{"order": ["zh", "ja", "ja-Latn", "en"]}（见 catalog.rs）
+    "fetch",  // 资料抓取：{"interval": 3, "skipTags": [...]}（见 fetch.rs）
 ];
 
 #[derive(Serialize)]
@@ -886,4 +887,236 @@ pub async fn undo_batch(state: State<'_, AppState>) -> AppResult<Option<String>>
 #[tauri::command]
 pub async fn pending_undo(state: State<'_, AppState>) -> AppResult<Option<String>> {
     Ok(batch::pending(&state.conn()?))
+}
+
+// ============================== M6：来源、按编号抓取资料 ==============================
+
+use crate::fetch::{self, ApplyInput, Proposal};
+use crate::sources::{self, SourceInfo};
+
+#[tauri::command]
+pub async fn list_sources(state: State<'_, AppState>, item_id: i64) -> AppResult<Vec<SourceInfo>> {
+    sources::list(&state.conn()?, item_id)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddSourceResult {
+    sources: Vec<SourceInfo>,
+    /// 同网站同编号的其他作品（可能重复）
+    duplicates: Vec<ItemSummary>,
+}
+
+/// 加来源：贴网址或编号，自动认出网站
+#[tauri::command]
+pub async fn add_source(state: State<'_, AppState>, item_id: i64, text: String) -> AppResult<AddSourceResult> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let kind: String = conn.query_row("SELECT kind FROM item WHERE id = ?1", [item_id], |r| r.get(0))?;
+    let parsed = sources::parse(&text, &kind).ok_or_else(|| {
+        msg("认不出来：nhentai 贴网址或编号（123456），包子漫画贴网址，视频贴番号（ABC-123）或网址")
+    })?;
+    let (_, dup_ids) = sources::add(&conn, item_id, &parsed)?;
+    let sel = item_select(&conn);
+    let mut duplicates = Vec::new();
+    for id in dup_ids {
+        if let Ok(s) = conn.query_row(&format!("{sel} WHERE i.id = ?1"), [id], |r| summary_from_row(r, &mounts)) {
+            duplicates.push(s);
+        }
+    }
+    Ok(AddSourceResult { sources: sources::list(&conn, item_id)?, duplicates })
+}
+
+#[tauri::command]
+pub async fn remove_source(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    sources::remove(&state.conn()?, id)
+}
+
+/// 按编号抓一部，回传「现在 vs 抓到的」建议（会等到离上一次请求够久，所以可能要几秒）
+#[tauri::command]
+pub async fn fetch_proposal(state: State<'_, AppState>, item_id: i64) -> AppResult<Proposal> {
+    let conn = state.conn()?;
+    let id = sources::nhentai_id(&conn, item_id)?.ok_or_else(|| msg("这部作品没有 nhentai 编号，先在「来源」加一个"))?;
+    let prefs = fetch::prefs(&conn);
+    let gallery = fetch::fetch_nhentai(&id, prefs.interval).inspect_err(|e| {
+        let _ = sources::mark_fetch(&conn, item_id, Err(&e.to_string()));
+    })?;
+    fetch::propose(&conn, item_id, &gallery, &prefs)
+}
+
+/// 套用使用者在对比画面勾的项目
+#[tauri::command]
+pub async fn apply_fetch(state: State<'_, AppState>, item_id: i64, input: ApplyInput) -> AppResult<usize> {
+    let conn = state.conn()?;
+    let changed = fetch::apply(&conn, item_id, input)?;
+    sources::mark_fetch(&conn, item_id, Ok(()))?;
+    Ok(changed)
+}
+
+/// 几部作品的抓取状态（首页「还没抓到资料的」写原因用）
+#[tauri::command]
+pub async fn fetch_status(state: State<'_, AppState>, item_ids: Vec<i64>) -> AppResult<Vec<sources::FetchStatus>> {
+    sources::fetch_status(&state.conn()?, &item_ids)
+}
+
+/// 批量抓取的进度（事件 `fetch://progress`）
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchProgress {
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+    pub ok: usize,
+    pub failed: usize,
+    /// 没有 nhentai 编号、跳过的
+    pub no_id: usize,
+    pub running: bool,
+    pub message: Option<String>,
+    /// 这一批抓到的全部 tag（结束时才有）：给使用者挑哪些以后不要
+    pub tags: Vec<TagSeen>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagSeen {
+    pub name: String,
+    pub count: usize,
+    pub zh: Option<String>,
+    pub skipped: bool,
+}
+
+/// 批量抓取：在背景一部一部抓，只补空的（不覆盖、跳过清单不要），进度用事件送出
+#[tauri::command]
+pub async fn fetch_batch(app: AppHandle, state: State<'_, AppState>, item_ids: Vec<i64>) -> AppResult<()> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut job = state.fetch_job.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if job.is_some() {
+            return Err(msg("已经在批量抓取了，等它做完或取消"));
+        }
+        *job = Some(Arc::clone(&cancel));
+    }
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut p = FetchProgress { total: item_ids.len(), running: true, ..Default::default() };
+        let mut seen: HashMap<String, (usize, bool)> = HashMap::new();
+        let result = (|| -> AppResult<()> {
+            let conn = state.conn()?;
+            let prefs = fetch::prefs(&conn);
+            let skip: Vec<String> = prefs.skip_tags.iter().map(|s| crate::names::norm(s)).collect();
+            for &item_id in &item_ids {
+                if cancel.load(Ordering::Relaxed) {
+                    p.message = Some("已取消".into());
+                    break;
+                }
+                let name: String = conn.query_row("SELECT name FROM item WHERE id = ?1", [item_id], |r| r.get(0)).unwrap_or_default();
+                p.current = name;
+                let _ = app.emit("fetch://progress", &p);
+                match sources::nhentai_id(&conn, item_id)? {
+                    None => p.no_id += 1,
+                    Some(id) => match fetch_with_retry(&id, prefs.interval, &cancel, |wait| {
+                        p.message = Some(format!("#{id}：nhentai 说请求太多（429），等 {wait} 秒再试"));
+                        let _ = app.emit("fetch://progress", &p);
+                    })
+                    .and_then(|g| {
+                            for (t, n) in &g.tags {
+                                if t == "tag" {
+                                    seen.entry(n.clone()).or_insert((0, skip.contains(&crate::names::norm(n)))).0 += 1;
+                                }
+                            }
+                            fetch::propose(&conn, item_id, &g, &prefs)
+                        })
+                        .and_then(|proposal| fetch::auto_apply(&conn, &proposal))
+                    {
+                        Ok(_) => {
+                            p.ok += 1;
+                            sources::mark_fetch(&conn, item_id, Ok(()))?;
+                        }
+                        Err(e) => {
+                            p.failed += 1;
+                            p.message = Some(format!("#{id}：{e}"));
+                            sources::mark_fetch(&conn, item_id, Err(&e.to_string()))?;
+                        }
+                    },
+                }
+                p.done += 1;
+                let _ = app.emit("fetch://progress", &p);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            p.message = Some(e.to_string());
+        }
+        let mut tags: Vec<TagSeen> = seen
+            .into_iter()
+            .map(|(name, (count, skipped))| TagSeen { zh: fetch::tag_zh(&name).map(str::to_owned), name, count, skipped })
+            .collect();
+        tags.sort_by(|a, b| b.count.cmp(&a.count).then(a.name.cmp(&b.name)));
+        p.tags = tags;
+        p.running = false;
+        p.current.clear();
+        let _ = app.emit("fetch://progress", &p);
+        *state.fetch_job.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    });
+    Ok(())
+}
+
+/// 抓一部；nhentai 回 429（请求太多）就等一分钟再试一次（等的时候也看取消旗标）
+fn fetch_with_retry(id: &str, interval: f64, cancel: &AtomicBool, on_wait: impl FnOnce(u64)) -> AppResult<fetch::Gallery> {
+    match fetch::fetch_nhentai(id, interval) {
+        Err(e) if e.to_string().contains("429") => {
+            const WAIT_S: u64 = 60;
+            on_wait(WAIT_S);
+            for _ in 0..WAIT_S {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(e);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            fetch::fetch_nhentai(id, interval)
+        }
+        other => other,
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_fetch_batch(state: State<'_, AppState>) -> AppResult<()> {
+    if let Some(flag) = state.fetch_job.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// 资料抓取的设置（跳过清单的预设值也在这里，设置页显示用）
+#[tauri::command]
+pub async fn get_fetch_prefs(state: State<'_, AppState>) -> AppResult<fetch::FetchPrefs> {
+    Ok(fetch::prefs(&state.conn()?))
+}
+
+/// 用系统的浏览器打开网址（来源的「打开网页」）。只收 http / https，不让网页借这个打开本机文件或程序
+#[tauri::command]
+pub async fn open_url(url: String) -> AppResult<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(msg("只能打开 http / https 网址"));
+    }
+    // explorer 会交给默认浏览器；网址整个当一个参数，不经过命令行解析
+    std::process::Command::new("explorer").arg(&url).spawn()?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeSuggestion {
+    keep: Entity,
+    merge: Entity,
+    shared: usize,
+}
+
+/// 标签页的「可能是同一个」（见 catalog::merge_suggestions）
+#[tauri::command]
+pub async fn merge_suggestions(state: State<'_, AppState>, scope: String) -> AppResult<Vec<MergeSuggestion>> {
+    Ok(catalog::merge_suggestions(&state.conn()?, &scope)?
+        .into_iter()
+        .map(|(keep, merge, shared)| MergeSuggestion { keep, merge, shared })
+        .collect())
 }

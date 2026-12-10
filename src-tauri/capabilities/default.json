@@ -59,6 +59,17 @@
     "allow-random-collection-item",
     "allow-batch-apply",
     "allow-undo-batch",
-    "allow-pending-undo"
+    "allow-pending-undo",
+    "allow-list-sources",
+    "allow-add-source",
+    "allow-remove-source",
+    "allow-fetch-proposal",
+    "allow-apply-fetch",
+    "allow-fetch-batch",
+    "allow-cancel-fetch-batch",
+    "allow-get-fetch-prefs",
+    "allow-open-url",
+    "allow-merge-suggestions",
+    "allow-fetch-status"
   ]
 }

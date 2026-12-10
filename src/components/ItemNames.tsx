@@ -18,8 +18,10 @@ export default function ItemNames(props: {
   onFilter: (query: FilterQuery) => void;
   /** 标题改了，外面的大标题要跟着变 */
   onTitlesChanged: () => void;
+  /** 外面改了资料（例如按编号抓取）就变一下，这里重新载入 */
+  version?: number;
 }): React.JSX.Element {
-  const { itemId, kind, onFilter, onTitlesChanged } = props;
+  const { itemId, kind, onFilter, onTitlesChanged, version = 0 } = props;
   /** 选取的条件（标签 id） */
   const [picked, setPicked] = useState<number[]>([]);
   const toggle = (id: number): void => setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
@@ -33,7 +35,7 @@ export default function ItemNames(props: {
     api.itemTitles(itemId).then(setTitles, (e: unknown) => setError(errorText(e)));
     api.itemEntities(itemId).then(setEntities, (e: unknown) => setError(errorText(e)));
   }, [itemId]);
-  useEffect(load, [load]);
+  useEffect(load, [load, version]);
 
   // 按显示顺序列标题
   const shownTitles = order.map((lang) => titles.find((t) => t.lang === lang)).filter((t): t is Title => !!t);

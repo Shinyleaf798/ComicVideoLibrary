@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, CheckSquare } from "lucide-react";
+import { Check, CheckSquare, CloudOff } from "lucide-react";
 import { api, errorText, type ItemSummary, type Kind, type SortKey } from "../api";
 import { useSetting } from "../settings";
 import { MangaCard, VideoCard } from "./Cards";
@@ -57,6 +57,9 @@ export default function LibraryHome(props: {
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
   /** 批量做完要重新查一次（Ctrl+Z 的重新查由 App 的 reloadKey 负责） */
   const [localReload, setLocalReload] = useState(0);
+  // ---------- 暂时的：只看还没抓到资料的（整批抓 nhentai 资料期间用，之后可以拿掉） ----------
+  const [onlyUnfetched, setOnlyUnfetched] = useState(false);
+  const [fetchReasons, setFetchReasons] = useState<Map<number, string>>(new Map());
   /** 刚从详情页回来：资料载入后要捲回原来的位置 */
   const restoreScroll = useRef(scrollMemory.get(kind));
 
@@ -72,9 +75,11 @@ export default function LibraryHome(props: {
 
   useEffect(() => {
     let stale = false; // 快速连点时，晚回来的旧结果不要盖掉新的
-    const query = `${kind}|${sort}|${page}`;
-    api
-      .listItems(kind, page, PAGE_SIZE, sort)
+    const query = `${kind}|${sort}|${page}|${onlyUnfetched}`;
+    const request = onlyUnfetched
+      ? api.filterItems({ kind, include: [], exclude: [], mode: "all", unfetched: true }, sort, page, PAGE_SIZE)
+      : api.listItems(kind, page, PAGE_SIZE, sort);
+    request
       .then((result) => {
         if (stale) return;
         // 页码超出范围（作品变少了、或记着的页码比现在的总页数大）：退到最后一页再查一次
@@ -97,7 +102,19 @@ export default function LibraryHome(props: {
     return () => {
       stale = true;
     };
-  }, [kind, page, sort, reloadKey, localReload]);
+  }, [kind, page, sort, reloadKey, localReload, onlyUnfetched]);
+
+  // 「还没抓到资料的」：每张卡片下面写原因
+  useEffect(() => {
+    if (!onlyUnfetched || !data) return setFetchReasons(new Map());
+    api.fetchStatus(data.items.map((i) => i.id)).then(
+      (list) =>
+        setFetchReasons(
+          new Map(list.map((s) => [s.itemId, s.noId ? "没有编号（先在详情页加来源）" : s.error ? `上次失败：${s.error}` : "还没抓"])),
+        ),
+      console.error,
+    );
+  }, [onlyUnfetched, data]);
 
   // 换到漫画 / 视频的另一边：多选清掉
   useEffect(() => {
@@ -147,12 +164,14 @@ export default function LibraryHome(props: {
   return (
     <main className="mx-auto max-w-[1200px] px-10 pt-7 pb-10">
       {/* 继续阅读直接打开阅读器；继续观看打开视频页（会从上次的地方接着放） */}
-      {page === 1 && <ContinueSection kind={kind} reloadKey={reloadKey} onRead={kind === "manga" ? onRead : open} />}
-      {page === 1 && <RandomSection kind={kind} total={total} reloadKey={reloadKey} onOpen={open} />}
+      {page === 1 && !onlyUnfetched && (
+        <ContinueSection kind={kind} reloadKey={reloadKey} onRead={kind === "manga" ? onRead : open} />
+      )}
+      {page === 1 && !onlyUnfetched && <RandomSection kind={kind} total={total} reloadKey={reloadKey} onOpen={open} />}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-[22px] font-bold">
-          {label}{" "}
+          {onlyUnfetched ? "还没抓到资料的" : label}{" "}
           <span className="text-sm font-normal text-ink-dim">
             共 {total} {unit}
           </span>
@@ -168,6 +187,23 @@ export default function LibraryHome(props: {
               onChange={(n) => setHome({ columns: { ...home.columns, [kind]: n } })}
             />
           </div>
+          {kind === "manga" && (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyUnfetched((on) => !on);
+                setPage(1);
+              }}
+              aria-pressed={onlyUnfetched}
+              title="暂时的：只看还没抓到 nhentai 资料的（没有编号、还没抓、上次失败）。可以在这里多选重抓"
+              className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[13px] ${
+                onlyUnfetched ? "border-marker bg-[#2a2314] text-marker" : "border-border hover:bg-control"
+              }`}
+            >
+              <CloudOff className="size-3.5" aria-hidden="true" />
+              还没抓到资料的
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -211,7 +247,19 @@ export default function LibraryHome(props: {
               kind === "manga" ? <MangaCard item={item} onOpen={() => open(item)} /> : <VideoCard item={item} onOpen={() => open(item)} />;
             // 外层一定要 flex-col：卡片是按钮，按钮只有在 flex / grid 里才会被撑满宽度，
             // 包在普通 div 里会缩成内容的宽度（漫画卡片的内容全是叠上去的，会缩到看不见）
-            if (!selecting) return <div key={item.id} className="flex min-w-0 flex-col">{card}</div>;
+            const reason = onlyUnfetched ? fetchReasons.get(item.id) : undefined;
+            const reasonLine = reason && (
+              <span className="mt-1 truncate text-[11px] text-marker" title={reason}>
+                {reason}
+              </span>
+            );
+            if (!selecting)
+              return (
+                <div key={item.id} className="flex min-w-0 flex-col">
+                  {card}
+                  {reasonLine}
+                </div>
+              );
             const on = selected.includes(item.id);
             // 多选模式：卡片上盖一层透明按钮，点了是勾选，不会打开作品
             return (
@@ -232,6 +280,7 @@ export default function LibraryHome(props: {
                     {on && <Check className="size-4 text-white" aria-hidden="true" />}
                   </span>
                 </button>
+                {reasonLine}
               </div>
             );
           })}

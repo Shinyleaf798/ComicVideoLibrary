@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, onScanProgress, type FilterQuery, type Kind, type LibraryDir, type ScanProgress } from "./api";
+import {
+  api,
+  errorText,
+  onFetchProgress,
+  onScanProgress,
+  type FetchProgress,
+  type FilterQuery,
+  type Kind,
+  type LibraryDir,
+  type ScanProgress,
+} from "./api";
+import { FetchBanner, FetchTagSummary } from "./components/FetchBatch";
 import CollectionsPage from "./components/CollectionsPage";
 import FilterPage from "./components/FilterPage";
 import { typingIn } from "./keys";
@@ -150,6 +161,22 @@ export default function App(): React.JSX.Element {
 
   const scanning = scan?.phase === "discover" || scan?.phase === "process";
 
+  // ---------- 批量抓资料的进度；抓完列出这次抓到的 tag ----------
+  const [fetchProgress, setFetchProgress] = useState<FetchProgress | null>(null);
+  const [tagSummary, setTagSummary] = useState<FetchProgress["tags"] | null>(null);
+  useEffect(() => {
+    const unlisten = onFetchProgress((p) => {
+      setFetchProgress(p);
+      if (!p.running) {
+        setReloadKey((k) => k + 1);
+        if (p.tags.length > 0) setTagSummary(p.tags);
+      }
+    });
+    return () => {
+      void unlisten.then((off) => off());
+    };
+  }, []);
+
   // ---------- 提示（右下角，几秒后消失） ----------
   const [toast, setToast] = useState<string | null>(null);
   const showToast = useCallback((text: string) => {
@@ -213,6 +240,8 @@ export default function App(): React.JSX.Element {
         onSearch={(q) => void onSearch(q)}
       />
       {scan && <ScanBanner progress={scan} onDismiss={() => setScan(null)} />}
+      {fetchProgress && <FetchBanner progress={fetchProgress} onDismiss={() => setFetchProgress(null)} />}
+      {tagSummary && <FetchTagSummary tags={tagSummary} onClose={() => setTagSummary(null)} />}
 
       {/* key 换了（换页面、切换漫画 / 视频）整页重新淡入 */}
       <div key={viewKey(view, kind)} className="animate-fade-in">
@@ -264,6 +293,7 @@ export default function App(): React.JSX.Element {
           onHome={() => go({ name: "home" }, "manga")}
           onRead={(page) => go(view, kind, { id: view.id, page })}
           onFilter={openFilter}
+          onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
         />
       ) : (
         <LibraryHome

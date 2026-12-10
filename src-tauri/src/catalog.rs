@@ -536,3 +536,47 @@ pub fn split_mixed_scopes(conn: &Connection) -> AppResult<usize> {
         Ok(mixed.len())
     })
 }
+
+/// 合并建议（标签页的「可能是同一个」）：同一边、同种类（作者 / 作品 / 系列）的两个标签，
+/// - 一个只有中文 / 日文名、另一个只有英文 / 罗马字名（像是从文件夹来的和从网站抓来的）
+/// - 而且小的那个的作品全都在大的那个里面
+///
+/// 回传 (留下的, 要并进去的, 共同的作品数)。只是建议，要使用者按了才合并
+pub fn merge_suggestions(conn: &Connection, scope: &str) -> AppResult<Vec<(Entity, Entity, usize)>> {
+    let mut out = Vec::new();
+    for kind in ["author", "parody", "series"] {
+        let list = list_entities(conn, scope, Some(kind))?;
+        let items = |id: i64| -> AppResult<Vec<i64>> {
+            let mut stmt = conn.prepare("SELECT item_id FROM item_entity WHERE entity_id = ?1")?;
+            let rows = stmt.query_map([id], |r| r.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        };
+        let script = |e: &Entity| -> (bool, bool) {
+            let cjk = e.names.iter().any(|n| matches!(n.lang.as_deref(), Some("zh" | "ja")));
+            let latin = e.names.iter().any(|n| matches!(n.lang.as_deref(), Some("en" | "ja-Latn")) && !n.is_auto);
+            (cjk, latin)
+        };
+        for (i, a) in list.iter().enumerate() {
+            for b in list.iter().skip(i + 1) {
+                let (a_cjk, a_latin) = script(a);
+                let (b_cjk, b_latin) = script(b);
+                // 一边只有中日文、一边只有英文 / 罗马字
+                if !((a_cjk && !a_latin && b_latin && !b_cjk) || (b_cjk && !b_latin && a_latin && !a_cjk)) {
+                    continue;
+                }
+                let (big, small) = if a.item_count >= b.item_count { (a, b) } else { (b, a) };
+                let small_items = items(small.id)?;
+                if small_items.is_empty() {
+                    continue;
+                }
+                let big_items = items(big.id)?;
+                if small_items.iter().all(|x| big_items.contains(x)) {
+                    // 留中文的那个（使用者自己的名字），英文的并进去
+                    let (keep, merge) = if script(big).0 { (big, small) } else { (small, big) };
+                    out.push((keep.clone(), merge.clone(), small_items.len()));
+                }
+            }
+        }
+    }
+    Ok(out)
+}

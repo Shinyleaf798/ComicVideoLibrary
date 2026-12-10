@@ -323,6 +323,14 @@ const MIGRATIONS: &[&str] = &[
        AND id IN (SELECT ie.entity_id FROM item_entity ie JOIN item i ON i.id = ie.item_id
                   WHERE i.rel_path LIKE '动漫系列/%' OR i.rel_path LIKE '%/动漫系列/%');
     "#,
+    // 8：记下每个来源什么时候抓过资料、上次失败的原因（首页「还没抓到资料的」要用）。
+    // 以前抓成功的没有记录：抓资料一定会写日文标题（原本是空的话），所以有日文标题的就当成抓过了
+    r#"
+    ALTER TABLE source ADD COLUMN fetched_at INTEGER;
+    ALTER TABLE source ADD COLUMN fetch_error TEXT;
+    UPDATE source SET fetched_at = CAST(strftime('%s', 'now') AS INTEGER)
+     WHERE item_id IN (SELECT item_id FROM item_title WHERE lang = 'ja');
+    "#,
 ];
 
 /// 脚本里有这一行 = 要重建一张被别的表引用的表：执行期间关掉外键检查（SQLite 官方的改表做法），
@@ -330,8 +338,13 @@ const MIGRATIONS: &[&str] = &[
 const FOREIGN_KEYS_OFF: &str = "-- @foreign_keys_off";
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
+    migrate_to(conn, MIGRATIONS.len())
+}
+
+/// 只升级到第 `target` 版（测试用：做出「旧版的资料库」来测升级）
+pub fn migrate_to(conn: &mut Connection, target: usize) -> rusqlite::Result<()> {
     let done: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(done as usize) {
+    for (index, sql) in MIGRATIONS.iter().enumerate().take(target).skip(done as usize) {
         // foreign_keys 只能在交易外面切换
         let fk_off = sql.contains(FOREIGN_KEYS_OFF);
         if fk_off {

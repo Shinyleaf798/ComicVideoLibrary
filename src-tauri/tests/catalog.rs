@@ -63,7 +63,10 @@ fn folder_names_become_tags() {
     let (_tmp, conn, dir_id) = setup();
     let r = mylibrary_lib::folder_tags::import(&conn, dir_id).unwrap();
     assert_eq!(r.items, 5);
-    assert_eq!(r.sources_added, 5, "五部都有编号");
+    // 编号在扫描时就记下了（M6 起），这里不会再加
+    assert_eq!(r.sources_added, 0);
+    let sources: i64 = conn.query_row("SELECT COUNT(*) FROM source", [], |r| r.get(0)).unwrap();
+    assert_eq!(sources, 5, "五部都有编号");
     assert_eq!(entity_names(&conn, "author"), vec!["emori uki"]);
     assert_eq!(entity_names(&conn, "series"), vec!["富豪一族"], "系列 = 同一部作品分好几集");
     assert_eq!(entity_names(&conn, "parody"), vec!["FGO"], "作品 = 出自哪部动漫 / 游戏");
@@ -199,19 +202,9 @@ fn migration_7_moves_anime_series_to_parody() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("old.db");
     {
+        // 真的只升级到第 6 版：那时 entity 的种类还没有 parody
         let mut conn = mylibrary_lib::db::open(&path).unwrap();
-        mylibrary_lib::db::migrate(&mut conn).unwrap();
-        conn.pragma_update(None, "user_version", 6).unwrap();
-        // 把 entity 表换回第 6 版的样子（没有 parody）
-        conn.execute_batch(
-            "PRAGMA foreign_keys = OFF;
-             DROP TABLE entity;
-             CREATE TABLE entity (id INTEGER PRIMARY KEY,
-                 kind TEXT NOT NULL CHECK (kind IN ('author','series','character','tag','actor','language','category','site')),
-                 scope TEXT NOT NULL DEFAULT 'manga');
-             PRAGMA foreign_keys = ON;",
-        )
-        .unwrap();
+        mylibrary_lib::db::migrate_to(&mut conn, 6).unwrap();
         conn.execute("INSERT INTO volume (key, label, last_mount_path, last_seen_at) VALUES ('k', 'HDD', 'X:\\', 0)", []).unwrap();
         for (i, rel) in ["Seed/nhentai漫画/动漫系列/FGO/a", "Seed/nhentai漫画/作者系列/x/富豪一族/b"].iter().enumerate() {
             conn.execute(

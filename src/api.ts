@@ -171,6 +171,16 @@ export interface FilterQuery {
   /** 画质：短边至少几像素 */
   minHeight?: number | null;
   hasMarkers?: boolean;
+  /** 只看还没抓到资料的（没有编号、还没抓、上次失败） */
+  unfetched?: boolean;
+}
+
+/** 一部作品的抓取状态 */
+export interface FetchStatus {
+  itemId: number;
+  noId: boolean;
+  fetchedAt: number | null;
+  error: string | null;
 }
 
 export interface CollectionInfo {
@@ -191,6 +201,78 @@ export type BatchOp =
   | { op: "addToCollections"; collectionIds: number[] }
   | { op: "setLanguage"; entityId: number }
   | { op: "hide" };
+
+// ---------------------------------------------------------------- M6：来源、按编号抓取
+
+export interface SourceInfo {
+  id: number;
+  /** nhentai / 包子漫画 / 番号 */
+  site: string;
+  externalId: string;
+  url: string | null;
+  downloadedAt: number | null;
+}
+
+export interface ProposedTitle {
+  lang: Lang;
+  current: string | null;
+  fetched: string;
+  /** 默认勾不勾（现在是空的才勾；不一样的是冲突，不勾） */
+  checked: boolean;
+}
+
+export interface ProposedEntity {
+  kind: EntityKind;
+  /** nhentai 的原名 */
+  name: string;
+  /** nhentai 的种类：artist / group / parody / character / tag */
+  nhType: string;
+  /** 中文名（对照表的，或「原创」） */
+  zh: string | null;
+  /** 库里已经有的同一个标签 */
+  existing: Entity | null;
+  /** 这部作品已经有了 */
+  linked: boolean;
+  /** 在跳过清单里 */
+  skipped: boolean;
+  checked: boolean;
+}
+
+export interface Proposal {
+  itemId: number;
+  galleryId: string;
+  pages: number | null;
+  titles: ProposedTitle[];
+  entities: ProposedEntity[];
+}
+
+export interface ApplyEntity {
+  kind: EntityKind;
+  name: string;
+  zh: string | null;
+  /** 要连到的现有标签；null = 新建 */
+  entityId: number | null;
+}
+
+export interface FetchPrefs {
+  /** 两次请求之间至少隔几秒（最少 3） */
+  interval: number;
+  /** 抓到也不要的 tag（nhentai 英文原名） */
+  skipTags: string[];
+}
+
+export interface FetchProgress {
+  done: number;
+  total: number;
+  current: string;
+  ok: number;
+  failed: number;
+  noId: number;
+  running: boolean;
+  message: string | null;
+  /** 结束时才有：这一批抓到的全部 tag */
+  tags: { name: string; count: number; zh: string | null; skipped: boolean }[];
+}
 
 export interface AppInfo {
   version: string;
@@ -286,6 +368,25 @@ export const api = {
   undoBatch: () => invoke<string | null>("undo_batch"),
   pendingUndo: () => invoke<string | null>("pending_undo"),
 
+  listSources: (itemId: number) => invoke<SourceInfo[]>("list_sources", { itemId }),
+  /** 贴网址或编号；回传全部来源，和同网站同编号的其他作品（可能重复） */
+  addSource: (itemId: number, text: string) =>
+    invoke<{ sources: SourceInfo[]; duplicates: ItemSummary[] }>("add_source", { itemId, text }),
+  removeSource: (id: number) => invoke<void>("remove_source", { id }),
+  /** 按编号抓一部，回传「现在 vs 抓到的」（会等请求间隔，可能要几秒） */
+  fetchProposal: (itemId: number) => invoke<Proposal>("fetch_proposal", { itemId }),
+  applyFetch: (itemId: number, input: { titles: Title[]; entities: ApplyEntity[] }) =>
+    invoke<number>("apply_fetch", { itemId, input }),
+  /** 批量抓取（背景跑，进度用 onFetchProgress 收） */
+  fetchBatch: (itemIds: number[]) => invoke<void>("fetch_batch", { itemIds }),
+  cancelFetchBatch: () => invoke<void>("cancel_fetch_batch"),
+  getFetchPrefs: () => invoke<FetchPrefs>("get_fetch_prefs"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  fetchStatus: (itemIds: number[]) => invoke<FetchStatus[]>("fetch_status", { itemIds }),
+  /** 标签页的「可能是同一个」：留 keep、把 merge 并进去 */
+  mergeSuggestions: (scope: Kind) =>
+    invoke<{ keep: Entity; merge: Entity; shared: number }[]>("merge_suggestions", { scope }),
+
   getSettings: () => invoke<Record<string, unknown>>("get_settings"),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   /** key 只能是后端 SETTING_KEYS 里的（reader、home） */
@@ -295,6 +396,11 @@ export const api = {
 /** 订阅扫描进度（Rust 的 scan.rs 发出 `scan://progress` 事件） */
 export function onScanProgress(callback: (progress: ScanProgress) => void): Promise<UnlistenFn> {
   return listen<ScanProgress>("scan://progress", (event) => callback(event.payload));
+}
+
+/** 批量抓资料的进度（Rust 的 commands::fetch_batch 发出 `fetch://progress` 事件） */
+export function onFetchProgress(callback: (progress: FetchProgress) => void): Promise<UnlistenFn> {
+  return listen<FetchProgress>("fetch://progress", (event) => callback(event.payload));
 }
 
 /**

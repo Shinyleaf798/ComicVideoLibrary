@@ -53,6 +53,8 @@ pub struct AppState {
     mounts: Mutex<Mounts>,
     /// 最近打开的几部漫画的页面列表（见 [`AppState::page_names`]）
     page_cache: Mutex<HashMap<i64, PageList>>,
+    /// 正在跑的批量抓取（一次只跑一批）；里面是取消旗标
+    pub fetch_job: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 /// 一部漫画排好序的页面名称。记着指纹：文件换了（重新扫描后指纹变了）就重新列
@@ -84,6 +86,7 @@ impl AppState {
             scan: Mutex::new(None),
             mounts: Mutex::new(mounts),
             page_cache: Mutex::new(HashMap::new()),
+            fetch_job: Mutex::new(None),
         })
     }
 

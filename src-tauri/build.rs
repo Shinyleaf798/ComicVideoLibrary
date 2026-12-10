@@ -64,6 +64,18 @@ const COMMANDS: &[&str] = &[
     "batch_apply",
     "undo_batch",
     "pending_undo",
+    // ---- M6：来源、按编号抓取资料 ----
+    "list_sources",
+    "add_source",
+    "remove_source",
+    "fetch_proposal",
+    "apply_fetch",
+    "fetch_batch",
+    "cancel_fetch_batch",
+    "get_fetch_prefs",
+    "open_url",
+    "merge_suggestions",
+    "fetch_status",
 ];
 
 fn main() {

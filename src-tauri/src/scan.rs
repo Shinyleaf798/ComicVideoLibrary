@@ -487,7 +487,10 @@ fn write_batch(
                      item.size as i64, item.mtime, item.has_thumb, now, crate::names::norm(&item.name)),
                 )?;
                 if same_fingerprint { progress.duplicates += 1 } else { progress.added += 1 }
-                tx.last_insert_rowid()
+                let id = tx.last_insert_rowid();
+                // 名字开头有编号（#123456 标题）就顺便记成来源
+                crate::sources::ensure_from_name(&tx, id, &target.kind, &item.name)?;
+                id
             }
         };
         if let Some(pages) = item.page_count {
