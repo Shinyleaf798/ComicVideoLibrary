@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口能用的东西：我们自己的指令 + 听后端事件。不开放任何文件系统、shell 插件给前端（选文件夹也由 Rust 调用对话框）。",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-list-library-dirs",
+    "allow-pick-folder",
+    "allow-add-library-dir",
+    "allow-rescan-library-dir",
+    "allow-cancel-scan",
+    "allow-list-items",
+    "allow-get-item",
+    "allow-mark-opened",
+    "allow-open-external"
+  ]
+}

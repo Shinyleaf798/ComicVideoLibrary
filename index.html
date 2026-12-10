@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      只能载入软件自己的资源和 media 协议（Windows 上的网址是 http://media.localhost/…，见 src/api.ts 的 mediaUrl）。
+      ipc: / http://ipc.localhost 是 Tauri 的 invoke 通道；ws://localhost:1420 是开发时的热更新。
+      开发时 vite.config.ts 的 devCsp 会再给 script-src 加 'unsafe-inline'（只限 dev）。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: media: http://media.localhost; media-src 'self' media: http://media.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>漫画视频库</title>
+  </head>
+  <body class="bg-bg text-ink font-sans antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

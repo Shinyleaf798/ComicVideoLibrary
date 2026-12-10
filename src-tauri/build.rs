@@ -1,0 +1,25 @@
+/// 前端**只能调用这里列出来的指令**（和 ModShelf 一样的做法）。
+/// 每个指令会生成一个 `allow-<指令名>` 权限，还要在 `capabilities/default.json` 里打开才真的能用。
+/// 加一个指令要改三个地方：这里、`capabilities/default.json`、`lib.rs` 的 `generate_handler!`。
+const COMMANDS: &[&str] = &[
+    // ---- 媒体库目录与扫描 ----
+    "list_library_dirs",
+    "pick_folder",
+    "add_library_dir",
+    "rescan_library_dir",
+    "cancel_scan",
+    // ---- 浏览 ----
+    "list_items",
+    "get_item",
+    // ---- 阅读 / 播放 ----
+    "mark_opened",
+    "open_external",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("tauri-build 失败");
+}

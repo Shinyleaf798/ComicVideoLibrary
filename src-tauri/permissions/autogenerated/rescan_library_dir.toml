@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rescan-library-dir"
+description = "Enables the rescan_library_dir command without any pre-configured scope."
+commands.allow = ["rescan_library_dir"]
+
+[[permission]]
+identifier = "deny-rescan-library-dir"
+description = "Denies the rescan_library_dir command without any pre-configured scope."
+commands.deny = ["rescan_library_dir"]

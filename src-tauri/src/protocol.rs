@@ -1,0 +1,193 @@
+//! `media` 协议：图片和视频**不经过 IPC**，网页直接用网址读。
+//!
+//! | 网址（Windows 上是 `http://media.localhost/…`） | 内容 |
+//! | --- | --- |
+//! | `thumb/{id}` | 封面缩略图（本机 SSD 上的缓存） |
+//! | `item/{id}/page/{n}` | 漫画第 n 页（从 1 开始），文件夹或压缩包都行 |
+//! | `item/{id}/video` | 视频文件，**支持 HTTP Range** |
+//!
+//! 安全：网址里只有作品的 id，真正的路径从数据库查 —— 网页没办法借这个协议去读任意文件。
+//!
+//! ## 为什么一定要支持 Range
+//! `<video>` 拖进度条时，浏览器会送 `Range: bytes=123456789-`，意思是「从这个位置开始给我」。
+//! 服务端要回 `206 Partial Content` 和 `Content-Range: bytes 起-止/总长`。
+//! 如果不支持、每次都回整个文件，浏览器就不知道怎么跳 —— 进度条拖不动，而且一个 4 GB 的视频
+//! 会被整个读进内存。所以这里每次最多只回 [`RANGE_CHUNK`] 这么多，浏览器不够会自己再要。
+
+use std::borrow::Cow;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+
+use percent_encoding::percent_decode_str;
+use tauri::http::{header, Request, Response, StatusCode};
+use tauri::{AppHandle, Manager};
+
+use crate::error::{msg, AppResult};
+use crate::media;
+use crate::pages::MangaSource;
+use crate::state::AppState;
+
+/// 每次 Range 回应最多给多少字节。太小会请求太多次，太大拖进度条时要等比较久
+const RANGE_CHUNK: u64 = 4 * 1024 * 1024;
+
+type Resp = Response<Cow<'static, [u8]>>;
+
+/// 在背景线程里被调用（见 lib.rs）：读文件可能要几十毫秒，不能卡住界面
+pub fn handle(app: &AppHandle, request: &Request<Vec<u8>>) -> Resp {
+    let segments: Vec<String> = request
+        .uri()
+        .path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| percent_decode_str(s).decode_utf8_lossy().into_owned())
+        .collect();
+    let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let state = app.state::<AppState>();
+    let result = match parts.as_slice() {
+        ["thumb", id] => thumb(&state, id),
+        ["item", id, "page", n] => page(&state, id, n),
+        ["item", id, "video"] => {
+            let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+            video(&state, id, range)
+        }
+        _ => Err(msg("网址格式不对")),
+    };
+    result.unwrap_or_else(|e| text(StatusCode::NOT_FOUND, &e.to_string()))
+}
+
+/// 组回应失败时（只有 header 写错才会）的备用：空的 200
+fn empty() -> Resp {
+    Response::new(Cow::Owned(Vec::new()))
+}
+
+fn text(status: StatusCode, message: &str) -> Resp {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(Cow::Owned(message.as_bytes().to_vec()))
+        .unwrap_or_else(|_| empty())
+}
+
+fn bytes(content_type: &str, body: Vec<u8>, cache: &str) -> Resp {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, cache)
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| empty())
+}
+
+fn parse_id(id: &str) -> AppResult<i64> {
+    id.parse().map_err(|_| msg("id 不是数字"))
+}
+
+/// 从数据库查作品放在哪里：(格式, 完整路径, 指纹)
+fn locate(state: &AppState, id: i64) -> AppResult<(String, PathBuf, String)> {
+    let conn = state.conn()?;
+    let (format, rel, fingerprint, dir): (String, String, String, String) = conn
+        .query_row(
+            "SELECT i.format, i.rel_path, i.fingerprint, d.path
+             FROM item i JOIN library_dir d ON d.id = i.dir_id WHERE i.id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|_| msg("找不到这个作品"))?;
+    let mut path = PathBuf::from(dir);
+    // rel 用 / 分隔，一段一段接上去（rel 是空字符串 = 目录本身就是那部漫画）
+    path.extend(rel.split('/').filter(|s| !s.is_empty()));
+    Ok((format, path, fingerprint))
+}
+
+fn thumb(state: &AppState, id: &str) -> AppResult<Resp> {
+    let conn = state.conn()?;
+    let fingerprint: String = conn
+        .query_row("SELECT fingerprint FROM item WHERE id = ?1", [parse_id(id)?], |r| r.get(0))
+        .map_err(|_| msg("找不到这个作品"))?;
+    let body = std::fs::read(media::thumb_path(&state.paths.thumbs_dir, &fingerprint))?;
+    // 缩略图按指纹命名，内容不会变，可以让 WebView 缓存
+    Ok(bytes("image/jpeg", body, "max-age=86400"))
+}
+
+fn page(state: &AppState, id: &str, n: &str) -> AppResult<Resp> {
+    let (format, path, _) = locate(state, parse_id(id)?)?;
+    let n: usize = n.parse().map_err(|_| msg("页码不是数字"))?;
+    if n == 0 {
+        return Err(msg("页码从 1 开始"));
+    }
+    let (body, mime) = MangaSource::new(path, &format).read_page(n - 1)?;
+    Ok(bytes(mime, body, "max-age=3600"))
+}
+
+fn video_mime(format: &str) -> &'static str {
+    match format {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 解析 `Range: bytes=起-止`。三种写法：`bytes=100-200`、`bytes=100-`（到结尾）、`bytes=-500`（最后 500 字节）。
+/// 回传 (起, 止)，都包含在内。没有 Range 就当成从头开始。
+fn parse_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return Some((0, len.saturating_sub(1)));
+    };
+    // 一次要好几段（bytes=0-10,20-30）的很少见，只处理第一段
+    let first = spec.split(',').next()?.trim();
+    let (start, end) = first.split_once('-')?;
+    let (start, end) = match (start.trim(), end.trim()) {
+        ("", suffix) => {
+            let n: u64 = suffix.parse().ok()?;
+            (len.saturating_sub(n), len.saturating_sub(1))
+        }
+        (s, "") => (s.parse().ok()?, len.saturating_sub(1)),
+        (s, e) => (s.parse().ok()?, e.parse::<u64>().ok()?.min(len.saturating_sub(1))),
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
+fn video(state: &AppState, id: &str, range: Option<&str>) -> AppResult<Resp> {
+    let (format, path, _) = locate(state, parse_id(id)?)?;
+    let mut file = File::open(&path).map_err(|_| msg("文件不在线：硬盘没接上，或者文件被搬走了"))?;
+    let len = file.metadata()?.len();
+    let Some((start, end)) = parse_range(range, len) else {
+        // 416：要的范围超出文件
+        return Ok(Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Cow::Owned(Vec::new()))
+            .unwrap_or_else(|_| empty()));
+    };
+    // 一次最多给 RANGE_CHUNK，浏览器会接着要下一段
+    let end = end.min(start + RANGE_CHUNK - 1);
+    let mut body = vec![0u8; (end - start + 1) as usize];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut body)?;
+    Ok(Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, video_mime(&format))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_range;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range(None, 1000), Some((0, 999)));
+        assert_eq!(parse_range(Some("bytes=0-"), 1000), Some((0, 999)));
+        assert_eq!(parse_range(Some("bytes=100-199"), 1000), Some((100, 199)));
+        assert_eq!(parse_range(Some("bytes=900-5000"), 1000), Some((900, 999)));
+        assert_eq!(parse_range(Some("bytes=-100"), 1000), Some((900, 999)));
+        assert_eq!(parse_range(Some("bytes=1000-"), 1000), None);
+        assert_eq!(parse_range(Some("bytes=abc"), 1000), None);
+    }
+}

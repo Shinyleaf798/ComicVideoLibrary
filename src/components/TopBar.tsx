@@ -1,0 +1,81 @@
+import { Plus, Search } from "lucide-react";
+import type { Kind, LibraryDir } from "../api";
+
+/**
+ * 顶栏（设计稿 Main.dc.html 的 header）。
+ * 「标签 / 收藏夹 / 统计 / 设置」和搜索框先放着、点不了，对应的里程碑做到时再接上。
+ */
+export default function TopBar(props: {
+  kind: Kind;
+  onKind: (kind: Kind) => void;
+  dirs: LibraryDir[];
+  onOpenLibrary: () => void;
+}): React.JSX.Element {
+  const { kind, onKind, dirs, onOpenLibrary } = props;
+  const offline = dirs.filter((d) => !d.online);
+
+  const tab = (value: Kind, label: string): React.JSX.Element => (
+    <button
+      type="button"
+      onClick={() => onKind(value)}
+      aria-current={kind === value ? "page" : undefined}
+      className={`border-b-2 px-3.5 py-2.5 ${
+        kind === value ? "border-accent font-semibold text-ink" : "border-transparent text-ink-dim hover:text-ink"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  const later = (label: string, milestone: string): React.JSX.Element => (
+    <span title={`${milestone} 再做`} className="cursor-not-allowed px-3.5 py-2.5 text-ink-dim/50">
+      {label}
+    </span>
+  );
+
+  return (
+    <header className="sticky top-0 z-30 flex flex-wrap items-center gap-6 border-b border-black bg-topbar px-10 py-3">
+      <div className="text-lg font-bold">漫画视频库</div>
+      <nav className="flex gap-1">
+        {tab("manga", "漫画")}
+        {tab("video", "视频")}
+        {later("标签", "M4")}
+        {later("收藏夹", "M5")}
+      </nav>
+      <label className="flex h-10 min-w-0 flex-[1_1_260px] items-center gap-2 rounded-lg border border-border bg-control px-3 text-ink-dim">
+        <Search className="size-4" aria-hidden="true" />
+        <input
+          type="search"
+          disabled
+          aria-label="搜索"
+          placeholder="搜索（M4 再做）"
+          className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-dim/60"
+        />
+      </label>
+      <nav className="flex gap-1">
+        {later("统计", "M7")}
+        {later("设置", "M7")}
+      </nav>
+      {dirs.length > 0 && (
+        <button
+          type="button"
+          onClick={onOpenLibrary}
+          title={dirs.map((d) => `${d.online ? "在线" : "离线"}  ${d.path}`).join("\n")}
+          className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-xs ${
+            offline.length > 0 ? "bg-[#2a2314] text-marker" : "bg-[#16261b] text-online"
+          }`}
+        >
+          <span className={`size-2 rounded-full ${offline.length > 0 ? "bg-marker" : "bg-online"}`} />
+          {offline.length > 0 ? `${offline.length} 个目录离线 · 仍可浏览` : `${dirs.length} 个目录在线`}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onOpenLibrary}
+        className="flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 font-semibold text-white hover:brightness-110"
+      >
+        <Plus className="size-4" aria-hidden="true" />
+        添加目录
+      </button>
+    </header>
+  );
+}

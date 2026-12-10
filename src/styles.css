@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/*
+ * 配色（交接说明第 4 节，参考 nhentai 的黑 / 灰 / 红）。
+ * 全部抽成变量：Tailwind 会生成 bg-bg、text-ink、border-border、bg-accent 这些 class，
+ * 以后要换颜色只改这里。
+ */
+@theme {
+  --color-bg: #1f1f1f;          /* 页面背景 */
+  --color-topbar: #0d0d0d;      /* 顶栏 */
+  --color-panel: #2b2b2b;       /* 面板、卡片 */
+  --color-control: #3a3a3a;     /* 按钮、输入框 */
+  --color-border: #4d4d4d;      /* 边框、选中的分段按钮 */
+  --color-ink: #d9d9d9;         /* 文字 */
+  --color-ink-dim: #a6a6a6;     /* 次要文字 */
+  --color-accent: #ed2553;      /* 强调色 */
+  --color-accent-hover: #f2738f;
+  --color-selected: #4a1c28;    /* 选中底色 */
+  --color-marker: #fbbf24;      /* 时间标记、离线提示（黄） */
+  --color-online: #4ade80;      /* 硬盘在线（绿） */
+
+  /* 设计稿用 Inter + Noto Sans SC；软件要能离线用，所以先用系统自带的字体 */
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* 深色的滚动条，和页面一致 */
+* {
+  scrollbar-color: #4d4d4d transparent;
+}
