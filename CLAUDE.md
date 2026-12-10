@@ -16,6 +16,8 @@ npm run typecheck
 ```
 
 ## 约定
+- **Commit 讯息：1 行主题 + 最多 5 条 `- ` 要点（中文），不加 Co-Authored-By 署名行。**
+  推送账户固定 Shinyleaf798（本仓库的 remote URL 和 `credential.https://github.com.username` 已设好）。
 - 前端只通过 [src/api.ts](src/api.ts) 调后端。**加一个指令要改三处**：`src-tauri/build.rs` 的 `COMMANDS`、
   `src-tauri/capabilities/default.json`、`src-tauri/src/lib.rs` 的 `generate_handler!`（和 ModShelf 同一套）。
 - 配色只在 [src/styles.css](src/styles.css) 的 `@theme` 里改。
