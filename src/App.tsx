@@ -28,7 +28,8 @@ import VideoPage from "./components/VideoPage";
 
 /** 现在看的是哪一页。页面还不多，不用路由库 */
 type View =
-  | { name: "home" }
+  /** page：首页第几页（翻页也记进历史，鼠标后退 = 回上一页）；没有 = 照上次看的那一页 */
+  | { name: "home"; page?: number }
   | { name: "manga"; id: number }
   | { name: "video"; id: number }
   | { name: "settings" }
@@ -49,6 +50,8 @@ interface Place {
   /** 阅读器开着（也记进历史：按鼠标「后退」= 关掉阅读器） */
   reader: { id: number; page: number } | null;
   index: number;
+  /** 离开这一笔时捲到哪里（后退回来时首页照这个捲回去） */
+  scrollY?: number;
 }
 
 function currentPlace(): Place | null {
@@ -72,7 +75,10 @@ export default function App(): React.JSX.Element {
   /** 去一个新画面（记一笔历史） */
   const go = useCallback(
     (next: View, nextKind: Kind = kind, nextReader: Place["reader"] = null) => {
-      const index = (currentPlace()?.index ?? 0) + 1;
+      const here = currentPlace();
+      // 先把现在捲到哪里记在这一笔上，后退回来时用得到
+      if (here) window.history.replaceState({ ...here, scrollY: window.scrollY } satisfies Place, "");
+      const index = (here?.index ?? 0) + 1;
       window.history.pushState({ view: next, kind: nextKind, reader: nextReader, index } satisfies Place, "");
       setView(next);
       setKind(nextKind);
@@ -240,7 +246,6 @@ export default function App(): React.JSX.Element {
         onSearch={(q) => void onSearch(q)}
       />
       {scan && <ScanBanner progress={scan} onDismiss={() => setScan(null)} />}
-      {fetchProgress && <FetchBanner progress={fetchProgress} onDismiss={() => setFetchProgress(null)} />}
       {tagSummary && <FetchTagSummary tags={tagSummary} onClose={() => setTagSummary(null)} />}
 
       {/* key 换了（换页面、切换漫画 / 视频）整页重新淡入 */}
@@ -298,6 +303,13 @@ export default function App(): React.JSX.Element {
       ) : (
         <LibraryHome
           kind={kind}
+          page={view.name === "home" ? view.page : undefined}
+          // 翻页记一笔历史（鼠标后退回上一页）。现在这一笔还没记页码（例如刚打开软件）就先补上，
+          // 不然后退回来不知道是第几页
+          onPage={(n, from) => {
+            if (view.name === "home" && view.page == null) replace({ name: "home", page: from });
+            go({ name: "home", page: n });
+          }}
           reloadKey={reloadKey}
           onAddDir={() => setShowLibrary(true)}
           onOpen={(item) => go(item.kind === "manga" ? { name: "manga", id: item.id } : { name: "video", id: item.id })}
@@ -329,6 +341,13 @@ export default function App(): React.JSX.Element {
             loadDirs();
           }}
         />
+      )}
+      {/* 抓取进度条固定在底部；底下留同样的空间，最后一排不会被挡住 */}
+      {fetchProgress && (
+        <>
+          <div className="h-24" aria-hidden="true" />
+          <FetchBanner progress={fetchProgress} onDismiss={() => setFetchProgress(null)} />
+        </>
       )}
     </div>
   );

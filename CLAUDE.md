@@ -48,7 +48,7 @@ npm run typecheck
 - 扫描（`scan.rs`）不依赖 Tauri，进度用回调送出，方便单独测试。增量扫描的六种情况写在 `scan.rs` 开头的表里。
 - **路径一律存「volume_id + 相对硬盘根目录的路径（/ 分隔）」**，要用时用 `library::Mounts` 换成现在的盘符
   （`volume::join`）。硬盘认法见 `volume.rs`：本机 / 外接是 `serial:<文件系统>-<卷序号>`，NAS 是 `unc:<共享>`。
-- 扫描时找不到的作品只标 `missing_since`，**不删**；目录本身不在（硬盘没接）时扫描直接报错，什么都不标。
+- 扫描时找不到的作品只标 `missing_since`（列表不显示），**不删**；目录本身不在（硬盘没接）时扫描直接报错，什么都不标。
 - 作品显示名：有 `item_title` 的中文标题就用，没有就用 `item.name`（文件 / 文件夹名）。四语言和显示顺序是 M4。
 - 前端设置用 [src/settings.ts](src/settings.ts) 的 `useSetting(key, 默认值)`，存在 `setting` 表；能用的键列在 `commands.rs` 的 `SETTING_KEYS`。
 - 阅读器：模式、缩放、倍率、预载、点击翻页、默认方向是全局设置（`reader`，读的时候一律经过 `useReaderPrefs()` 整理旧值）。
@@ -64,7 +64,8 @@ npm run typecheck
 - **漫画和视频的标签分开**（用户决定，2026-12-10）：`entity.scope` = manga / video，同名也是两个标签。
   新建、查找、提示、合并都要带 scope；漫画的标签不能连到视频上（`catalog::link` 会拒绝）。
   第 5 版以前共用的，开软件时 `catalog::split_mixed_scopes` 会拆开。
-- **所有列出作品的查询都要加 `i.hidden = 0`**（从库里移除的作品）。只有 `get_item`（打开单一作品）不过滤。
+- **所有列出作品的查询都要加 `i.hidden = 0 AND i.missing_since IS NULL`**（从库里移除的、扫描时找不到文件的）。只有 `get_item`（打开单一作品）不过滤。
+  找不到的不删、只从列表拿掉，之后扫到同一个文件（指纹）自动回来（用户决定 2026-12-11；M7 有 info.json 后再考虑像 ModShelf 那样真的删除）。
   设置页「已移除的作品」（`list_hidden_items` / `unhide_items`）可以放回库里；扫描不会改 `hidden`。
 - 批量编辑的撤销只记最后一次（setting 的 `undo_batch`，前端设不到）。Ctrl+Z 在 App.tsx，焦点在输入框时让给输入框。
 - 筛选页改条件用 `replace(view)`（不多记一笔历史）；详情页的标签点了是「选取」，再「同时搜索这 N 个条件」。
@@ -73,7 +74,7 @@ npm run typecheck
 - **不用「语言」「分类」**（用户决定，2026-12-10：只收中文作品）。界面不显示（`names.ts` 的 `KINDS_FOR`），
   批量编辑也没有「设置语言」；数据库和后端还认得这两种（batch.rs 的 SetLanguage 留着没用）。M6 抓资料时跳过语言；nhentai 的分类（同人志、商业漫画…）要的话当成普通「标签」填，不另开种类（到 M6 再跟用户确认）。
 - nhentai：旧 API（/api/gallery）已停用，用 **v2**：`GET /api/v2/galleries/{id}`，匿名可用，要浏览器 User-Agent。
-  对应：artist、group → 作者；parody → 作品（original →「原创」）；character → 角色；tag → 标签（中文对照在
+  对应：artist → 作者；group →「社团」（第 13 版加的种类，用户决定 2026-12-11）；parody → 作品（original →「原创」）；character → 角色；tag → 标签（中文对照在
   `src-tauri/src/tag_zh.json`，改这里不用改代码）；language、category 不要。冲突不覆盖；跳过清单在 setting `fetch`。
   名字对不上时（例如 `sousou no frieren` vs 文件夹来的「葬送的福利连」）：同种类里抓到的对不上的只有一个、作品原本的也只有一个
   → 当成同一个（fetch.rs 的 `pair_with_existing`，作者 / 作品 / 系列 / 角色，标签不猜）。已经重复的在标签页有
@@ -96,6 +97,8 @@ npm run typecheck
 - `E:\Seed\真人视频\AI换脸` 不处理（用户说只是测试用的照片）。
 
 ## 还没做的 / 临时做法
+- 2026-12-11 用户决定清空数据库重来（旧的留在 `.dev-data/library.db.bak-2026-12-11`），设置和时间标记也不要了。
+  重来时不跑「从文件夹名生成标签」（用户觉得没必要），只靠扫描认编号 + 按编号抓资料。
 - 硬盘名称用的是卷标（例如 E 盘是「SPA60」），改名成「HDD-01」要等 M7 的设置页。
 - 跨硬盘搬家（HDD → NAS）：原来的硬盘**没接上**时没办法确认原位还在不在，会先算成「可能重复」。
 - M1 的迁移把 M0 的测试资料删掉重建了，目录要重新加一次（缩略图按指纹命名，会直接沿用）。

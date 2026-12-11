@@ -35,18 +35,22 @@ const scrollMemory = new Map<Kind, number>();
  */
 export default function LibraryHome(props: {
   kind: Kind;
+  /** 历史记录里这一笔是第几页（没有 = 照上次看的那一页） */
+  page?: number;
+  /** 翻页：交给 App 记一笔历史 */
+  onPage: (n: number, from: number) => void;
   reloadKey: number;
   onOpen: (item: ItemSummary) => void;
   /** 「继续阅读」直接打开阅读器，不经过详情页 */
   onRead: (item: ItemSummary) => void;
   onAddDir: () => void;
 }): React.JSX.Element {
-  const { kind, reloadKey, onOpen, onRead, onAddDir } = props;
+  const { kind, page: pageInHistory, onPage, reloadKey, onOpen, onRead, onAddDir } = props;
   const [home, setHome] = useSetting<HomePrefs>("home", DEFAULT_HOME);
   const sort = home.sort[kind] ?? "added";
   // 以前存的、现在已经没有的选项（例如漫画的 4、8）→ 换成最接近的
   const columns = nearestColumns(home.columns[kind] ?? 0, kind);
-  const [page, setPageState] = useState(() => pageMemory.get(kind) ?? 1);
+  const [page, setPageState] = useState(() => pageInHistory ?? pageMemory.get(kind) ?? 1);
   /** query = 这批资料是用什么条件查的：条件变了网格才淡入，扫描中刷新同一页不会一直闪 */
   const [data, setData] = useState<{ items: ItemSummary[]; total: number; query: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +72,15 @@ export default function LibraryHome(props: {
     pageMemory.set(kind, n);
     setPageState(n);
   };
+
+  // 历史记录换到另一页（翻页、鼠标后退 / 前进）：跳到那一页，捲回离开时的位置
+  useEffect(() => {
+    if (pageInHistory == null) return;
+    pageMemory.set(kind, pageInHistory);
+    setPageState(pageInHistory);
+    // 离开那一页时记下的位置；没记过（例如按「前进」）就从顶部开始
+    restoreScroll.current = (window.history.state as { scrollY?: number } | null)?.scrollY ?? 0;
+  }, [pageInHistory, kind]);
 
   // 切换漫画 / 视频：回到那一边上次看的那一页
   useEffect(() => {
@@ -138,9 +151,9 @@ export default function LibraryHome(props: {
     lastClicked.current = index;
   };
 
+  /** 翻页：记一笔历史（App 会捲回顶部） */
   const goPage = (n: number): void => {
-    setPage(n);
-    window.scrollTo({ top: 0 });
+    if (n !== page) onPage(n, page);
   };
 
   // 打开作品前记下捲到哪里，回来时捲回去

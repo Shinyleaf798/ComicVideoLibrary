@@ -9,7 +9,12 @@ export function FetchBanner(props: { progress: FetchProgress; onDismiss: () => v
   const { progress: p, onDismiss } = props;
   const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
   return (
-    <div className="border-b border-black bg-panel px-10 py-3" role="status">
+    // 固定在画面底部（有多选工具列时在它上面一排，高度由 BatchBar 设的 --batchbar-h 决定），捲到哪都看得到进度
+    <div
+      className="fixed inset-x-0 z-30 border-t border-black bg-panel/95 px-10 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.35)] backdrop-blur"
+      style={{ bottom: "var(--batchbar-h, 0px)" }}
+      role="status"
+    >
       <div className="mx-auto flex max-w-[1200px] items-center gap-4">
         {p.running && <Loader2 className="size-4 shrink-0 animate-spin text-ink-dim" aria-hidden="true" />}
         <div className="min-w-0 flex-1">

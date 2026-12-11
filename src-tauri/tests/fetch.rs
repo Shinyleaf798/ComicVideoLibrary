@@ -58,10 +58,11 @@ fn proposal_rules() {
     assert!(!ja.checked, "现在的标题是使用者的、不是简短版 → 冲突默认不覆盖");
 
     let find = |name: &str| p.entities.iter().find(|e| e.name == name);
-    let e = find("emori uki").unwrap();
+    let by = |name: &str, kind: &str| p.entities.iter().find(|e| e.name == name && e.kind == kind);
+    let e = by("emori uki", "author").unwrap();
     assert!(e.linked && !e.checked, "作者已经连着");
-    assert_eq!(p.entities.iter().filter(|e| e.name == "emori uki").count(), 1, "社团和作者同名只列一次");
-    assert_eq!(find("some circle").unwrap().kind, "author", "社团并入作者");
+    assert!(by("emori uki", "group").is_some(), "社团和作者同名：另外列一个社团");
+    assert_eq!(find("some circle").unwrap().kind, "group", "group 填进社团（和作者分开）");
     assert_eq!(find("original").unwrap().zh.as_deref(), Some("原创"));
     assert_eq!(find("original").unwrap().kind, "parody");
     assert_eq!(find("netorare").unwrap().existing.as_ref().map(|x| x.id), Some(ntr), "靠中文对照认出现有的 NTR");

@@ -44,7 +44,7 @@ pub fn where_sql(conn: &Connection, q: &FilterQuery) -> AppResult<(String, Vec<V
     if q.kind != "manga" && q.kind != "video" {
         return Err(msg("只能筛漫画或视频"));
     }
-    let mut parts = vec!["i.hidden = 0".to_owned(), "i.kind = ?".to_owned()];
+    let mut parts = vec!["i.hidden = 0 AND i.missing_since IS NULL".to_owned(), "i.kind = ?".to_owned()];
     let mut args: Vec<Value> = vec![Value::Text(q.kind.clone())];
     let has = "EXISTS (SELECT 1 FROM item_entity x WHERE x.item_id = i.id AND x.entity_id";
 

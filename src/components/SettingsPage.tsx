@@ -137,7 +137,12 @@ function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir
             </div>
             <div className="text-xs text-ink-dim">
               {dir.kind === "manga" ? "漫画" : "视频"} · {dir.itemCount} 部
-              {dir.missingCount > 0 && <span className="text-marker"> · {dir.missingCount} 部找不到文件</span>}
+              {dir.missingCount > 0 && (
+                <span className="text-marker" title="扫描时找不到文件：首页、搜索都不显示；之后扫到同一个文件会自动回来，资料都在">
+                  {" "}
+                  · {dir.missingCount} 部找不到文件（已从列表拿掉）
+                </span>
+              )}
               {" · "}上次扫描 {formatDate(dir.lastScanAt)}
               {!dir.online && <span className="text-marker"> · 离线，可以照常浏览，打开文件时才需要连接</span>}
             </div>

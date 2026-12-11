@@ -68,7 +68,8 @@ pub async fn list_library_dirs(state: State<'_, AppState>) -> AppResult<Vec<Libr
             volume_id,
             volume_label: r.get(5)?,
             online: mounts.contains_key(&volume_id),
-            item_count: r.get(7)?,
+            // 找不到文件的不在列表里显示，也不算进「几部」
+            item_count: r.get::<_, i64>(7)? - r.get::<_, i64>(8)?,
             missing_count: r.get(8)?,
             scanning: scanning == Some(id),
         })
@@ -219,8 +220,8 @@ pub async fn list_items(
     let mounts = state.mounts();
     let conn = state.conn()?;
     let sel = item_select(&conn);
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM item WHERE kind = ?1 AND hidden = 0", [&kind], |r| r.get(0))?;
-    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM item WHERE kind = ?1 AND hidden = 0 AND missing_since IS NULL", [&kind], |r| r.get(0))?;
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.missing_since IS NULL AND i.kind = ?1 ORDER BY {order} LIMIT ?2 OFFSET ?3"))?;
     let items = stmt
         .query_map((&kind, page_size, offset), |r| summary_from_row(r, &mounts))?
         .collect::<Result<_, _>>()?;
@@ -498,7 +499,7 @@ pub async fn related_items(state: State<'_, AppState>, id: i64, limit: u32) -> A
     // 所在文件夹（rel_path 去掉最后一段）
     let folder = rel.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default();
     let sql = format!(
-        "{sel} WHERE i.hidden = 0 AND i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
+        "{sel} WHERE i.hidden = 0 AND i.missing_since IS NULL AND i.kind = ?1 AND i.volume_id = ?2 AND i.id <> ?3
            AND (?4 = '' OR substr(i.rel_path, 1, length(?4) + 1) = ?4 || '/')
            -- 只要这一层，不要子文件夹里的：剩下的路径里不能再有 /
            AND instr(CASE WHEN ?4 = '' THEN i.rel_path ELSE substr(i.rel_path, length(?4) + 2) END, '/') = 0
@@ -719,7 +720,7 @@ pub async fn search(state: State<'_, AppState>, query: String, kind: String, lim
     let found = crate::search::search(&conn, &query, &kind, limit.clamp(1, 1000) as usize)?;
     // 一次查出全部作品的摘要，再照搜索结果的顺序排回去
     let ids: Vec<i64> = found.items.iter().map(|h| h.id).collect();
-    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.id IN (SELECT value FROM json_each(?1))"))?;
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 0 AND i.missing_since IS NULL AND i.id IN (SELECT value FROM json_each(?1))"))?;
     let mut by_id: HashMap<i64, ItemSummary> = stmt
         .query_map([serde_json::to_string(&ids).unwrap_or_default()], |r| summary_from_row(r, &mounts))?
         .map(|s| s.map(|s| (s.id, s)))
@@ -841,7 +842,7 @@ pub async fn collection_items(
     let conn = state.conn()?;
     let sel = item_select(&conn);
     let total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM collection_item ci JOIN item i ON i.id = ci.item_id WHERE ci.collection_id = ?1 AND i.hidden = 0",
+        "SELECT COUNT(*) FROM collection_item ci JOIN item i ON i.id = ci.item_id WHERE ci.collection_id = ?1 AND i.hidden = 0 AND i.missing_since IS NULL",
         [id],
         |r| r.get(0),
     )?;
@@ -852,7 +853,7 @@ pub async fn collection_items(
     };
     let page_size = page_size.clamp(1, 500) as i64;
     let mut stmt = conn.prepare(&format!(
-        "{sel} WHERE i.hidden = 0 AND i.id IN (SELECT item_id FROM collection_item WHERE collection_id = ?1)
+        "{sel} WHERE i.hidden = 0 AND i.missing_since IS NULL AND i.id IN (SELECT item_id FROM collection_item WHERE collection_id = ?1)
          ORDER BY {order} LIMIT ?2 OFFSET ?3"
     ))?;
     let items = stmt
@@ -1124,7 +1125,7 @@ pub async fn merge_suggestions(state: State<'_, AppState>, scope: String) -> App
 
 // ---------------------------------------------------------------- 已移除的作品
 
-/// 「从库里移除」的作品（`hidden = 1`）+ 在哪里
+/// 作品摘要 + 在哪里（设置页「已移除的作品」用）
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HiddenItem {

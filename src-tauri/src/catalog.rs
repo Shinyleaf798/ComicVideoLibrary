@@ -20,7 +20,7 @@ pub const SCOPES: &[&str] = &["manga", "video"];
 
 /// 实体的种类
 /// parody =「作品」：出自哪部动漫 / 游戏（FGO）；series =「系列」：同一部作品分好几集（富豪一族 1～6）
-pub const ENTITY_KINDS: &[&str] = &["author", "parody", "series", "character", "tag", "actor", "language", "category", "site"];
+pub const ENTITY_KINDS: &[&str] = &["author", "group", "parody", "series", "character", "tag", "actor", "language", "category", "site"];
 
 /// 默认的显示语言顺序：中文 → 日文 → 罗马字 → 英文（设置里可以改，例如改成 nhentai 那样罗马字优先）
 pub const DEFAULT_ORDER: &[&str] = &["zh", "ja", "ja-Latn", "en"];
@@ -340,7 +340,7 @@ pub fn find_or_create(conn: &Connection, scope: &str, kind: &str, value: &str, l
 fn load_entities(conn: &Connection, where_sql: &str, args: &[&dyn rusqlite::ToSql]) -> AppResult<Vec<Entity>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT e.id, e.kind,
-                (SELECT COUNT(*) FROM item_entity ie JOIN item i ON i.id = ie.item_id WHERE ie.entity_id = e.id AND i.hidden = 0),
+                (SELECT COUNT(*) FROM item_entity ie JOIN item i ON i.id = ie.item_id WHERE ie.entity_id = e.id AND i.hidden = 0 AND i.missing_since IS NULL),
                 e.scope
          FROM entity e {where_sql}"
     ))?;
@@ -625,7 +625,7 @@ pub fn split_mixed_scopes(conn: &Connection) -> AppResult<usize> {
 /// 回传 (留下的, 要并进去的, 共同的作品数)。只是建议，要使用者按了才合并
 pub fn merge_suggestions(conn: &Connection, scope: &str) -> AppResult<Vec<(Entity, Entity, usize)>> {
     let mut out = Vec::new();
-    for kind in ["author", "parody", "series"] {
+    for kind in ["author", "group", "parody", "series"] {
         let list = list_entities(conn, scope, Some(kind))?;
         let items = |id: i64| -> AppResult<Vec<i64>> {
             let mut stmt = conn.prepare("SELECT item_id FROM item_entity WHERE entity_id = ?1")?;

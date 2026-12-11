@@ -13,6 +13,7 @@ export const LANG_SHORT: Record<Lang, string> = { zh: "中", ja: "日", en: "英
 
 export const KIND_LABEL: Record<EntityKind, string> = {
   author: "作者",
+  group: "社团",
   parody: "作品",
   series: "系列",
   character: "角色",
@@ -25,6 +26,8 @@ export const KIND_LABEL: Record<EntityKind, string> = {
 
 /** 容易搞混的种类，标签页上多一行说明 */
 export const KIND_HINT: Partial<Record<EntityKind, string>> = {
+  author: "画的人（nhentai 的 artist）",
+  group: "同人社团，例如 絵援隊（nhentai 的 group）",
   parody: "出自哪部动漫 / 游戏，例如 FGO、鬼灭之刃",
   series: "同一部作品分好几集，例如 富豪一族 1～6",
 };
@@ -34,7 +37,7 @@ export const KIND_HINT: Partial<Record<EntityKind, string>> = {
  * 「语言」「分类」不用（用户决定，2026-12-10：只收中文作品，用不到）—— 数据库还认得这两种，只是界面不显示。
  */
 export const KINDS_FOR: Record<Kind, EntityKind[]> = {
-  manga: ["author", "parody", "series", "character", "tag"],
+  manga: ["author", "group", "parody", "series", "character", "tag"],
   video: ["actor", "parody", "series", "tag"],
 };
 
@@ -94,6 +97,7 @@ export function secondaryName(entity: Entity, order: Lang[]): string | null {
 /** 搜索框里的筛选写法：`作者:某人  作品:FGO  -标签:全彩`（前面加 - 是排除） */
 export const SYNTAX_KINDS: Record<string, EntityKind> = {
   作者: "author",
+  社团: "group",
   作品: "parody",
   系列: "series",
   角色: "character",

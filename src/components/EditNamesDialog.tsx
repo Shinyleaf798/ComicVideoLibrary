@@ -11,7 +11,7 @@ const TITLE_LANGS: Lang[] = ["zh", "ja", "ja-Latn", "en"];
 export function guessLang(value: string, kind: EntityKind): Lang {
   if (/[ぁ-ゖァ-ヺ]/.test(value)) return "ja";
   if (/[一-鿿]/.test(value)) return "zh";
-  return kind === "author" || kind === "actor" || kind === "character" ? "ja-Latn" : "en";
+  return kind === "author" || kind === "group" || kind === "actor" || kind === "character" ? "ja-Latn" : "en";
 }
 
 /**

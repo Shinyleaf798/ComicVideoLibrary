@@ -362,6 +362,21 @@ const MIGRATIONS: &[&str] = &[
     r#"
     UPDATE item SET title_lang = NULL;
     "#,
+    // 13：新种类「社团」（group：同人社团，例如 絵援隊），和「作者」（画师本人）分开（用户决定，2026-12-11）。
+    // 以前 nhentai 的 group 也填进作者；种类有 CHECK 限定，照第 7 版的做法重建 entity 表
+    r#"
+    -- @foreign_keys_off
+    CREATE TABLE entity_new (
+        id    INTEGER PRIMARY KEY,
+        kind  TEXT NOT NULL CHECK (kind IN ('author', 'group', 'parody', 'series', 'character', 'tag', 'actor', 'language', 'category', 'site')),
+        scope TEXT NOT NULL DEFAULT 'manga' CHECK (scope IN ('manga', 'video'))
+    );
+    INSERT INTO entity_new (id, kind, scope) SELECT id, kind, scope FROM entity;
+    DROP TABLE entity;
+    ALTER TABLE entity_new RENAME TO entity;
+    CREATE INDEX entity_kind ON entity(kind);
+    CREATE INDEX entity_scope_kind ON entity(scope, kind);
+    "#,
 ];
 
 /// 脚本里有这一行 = 要重建一张被别的表引用的表：执行期间关掉外键检查（SQLite 官方的改表做法），

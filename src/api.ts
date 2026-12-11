@@ -103,7 +103,7 @@ export interface ScanProgress {
 /** 名称的语言：zh 中文、ja 日文、en 英文、ja-Latn 罗马字 */
 export type Lang = "zh" | "ja" | "en" | "ja-Latn";
 /** parody =「作品」（出自哪部动漫 / 游戏）；series =「系列」（同一部作品分好几集） */
-export type EntityKind = "author" | "parody" | "series" | "character" | "tag" | "actor" | "language" | "category" | "site";
+export type EntityKind = "author" | "group" | "parody" | "series" | "character" | "tag" | "actor" | "language" | "category" | "site";
 
 export interface EntityName {
   id: number;

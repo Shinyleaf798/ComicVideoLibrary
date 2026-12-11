@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, FolderPlus, Tag, TagsIcon, Trash2, X } from "lucide-react";
 import { api, errorText, type BatchOp, type CollectionInfo, type Entity, type Kind } from "../api";
 import { KINDS_FOR, KIND_LABEL, displayName, useNameOrder } from "../names";
@@ -22,6 +22,19 @@ export default function BatchBar(props: {
   onDone: (message: string) => void;
 }): React.JSX.Element {
   const { kind, selected, onSelectPage, onClear, onExit, onDone } = props;
+  // 告诉抓取进度条（固定在底部）：工具列有多高，进度条就排在它上面一排
+  const barRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => root.style.setProperty("--batchbar-h", `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--batchbar-h");
+    };
+  }, []);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
   const unit = kind === "manga" ? "本" : "部";
@@ -52,8 +65,11 @@ export default function BatchBar(props: {
 
   return (
     <>
-      <div className="sticky bottom-0 z-20 -mx-10 mt-6 border-t border-black bg-topbar/95 px-10 py-3 backdrop-blur">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* 占位：工具列固定在视窗底部，这里留同样的高度，最后一排不会被挡住 */}
+      <div className="mt-6" style={{ height: "var(--batchbar-h, 60px)" }} aria-hidden="true" />
+      {/* 固定在视窗底部、左右填满（和抓取进度条一样），捲到底也不会被推上去 */}
+      <div ref={barRef} className="fixed inset-x-0 bottom-0 z-20 border-t border-black bg-topbar/95 px-10 py-3 backdrop-blur">
+        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-2">
           <span className="mr-2 font-semibold">
             已选 {n} {unit}
           </span>
@@ -73,7 +89,7 @@ export default function BatchBar(props: {
               disabled={n === 0}
               onClick={() =>
                 api.fetchBatch(selected).then(
-                  () => onDone(`开始按编号抓 ${n} ${unit}的资料（顶部有进度，只补空的、不覆盖）`),
+                  () => onDone(`开始按编号抓 ${n} ${unit}的资料（底部有进度，只补空的、不覆盖）`),
                   (e: unknown) => setError(errorText(e)),
                 )
               }
@@ -95,7 +111,7 @@ export default function BatchBar(props: {
             退出多选
           </button>
         </div>
-        {error && <p className="mt-2 text-[13px] text-accent-hover">{error}</p>}
+        {error && <p className="mx-auto mt-2 max-w-[1200px] text-[13px] text-accent-hover">{error}</p>}
       </div>
 
       {dialog === "add" && <AddTagsDialog kind={kind} count={n} unit={unit} onClose={() => setDialog(null)} onApply={apply} />}

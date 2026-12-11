@@ -145,3 +145,17 @@ fn batch_and_undo() {
     batch::undo(&conn).unwrap();
     assert_eq!(collections::list(&conn, "manga").unwrap()[0].item_count, 0);
 }
+
+#[test]
+fn missing_items_leave_lists_and_come_back() {
+    let (_tmp, conn, ids) = setup();
+    let all = FilterQuery { kind: "manga".into(), mode: "all".into(), ..Default::default() };
+    assert_eq!(filter::count(&conn, &all).unwrap(), 5);
+    // 扫描时找不到 → 列表不显示（不删）
+    conn.execute("UPDATE item SET missing_since = 1 WHERE id = ?1", [ids[0]]).unwrap();
+    assert_eq!(filter::count(&conn, &all).unwrap(), 4);
+    assert!(!ids_of(&conn, &all).contains(&ids[0]));
+    // 之后扫到同一个文件（scan.rs 把 missing_since 清掉）→ 回来
+    conn.execute("UPDATE item SET missing_since = NULL WHERE id = ?1", [ids[0]]).unwrap();
+    assert_eq!(filter::count(&conn, &all).unwrap(), 5);
+}

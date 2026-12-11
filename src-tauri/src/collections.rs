@@ -69,7 +69,7 @@ pub fn list(conn: &Connection, kind: &str) -> AppResult<Vec<CollectionInfo>> {
         let mut stmt = conn.prepare(
             "SELECT c.id, c.name, c.position,
                     (SELECT COUNT(*) FROM collection_item ci JOIN item i ON i.id = ci.item_id
-                      WHERE ci.collection_id = c.id AND i.hidden = 0)
+                      WHERE ci.collection_id = c.id AND i.hidden = 0 AND i.missing_since IS NULL)
              FROM collection c WHERE c.kind = ?1",
         )?;
         let rows: Vec<(i64, String, i64, i64)> =
@@ -77,7 +77,7 @@ pub fn list(conn: &Connection, kind: &str) -> AppResult<Vec<CollectionInfo>> {
         for (id, name, position, item_count) in rows {
             let mut covers = conn.prepare(
                 "SELECT i.id FROM collection_item ci JOIN item i ON i.id = ci.item_id
-                 WHERE ci.collection_id = ?1 AND i.hidden = 0 ORDER BY ci.position DESC LIMIT 4",
+                 WHERE ci.collection_id = ?1 AND i.hidden = 0 AND i.missing_since IS NULL ORDER BY ci.position DESC LIMIT 4",
             )?;
             let cover_ids = covers.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
             out.push(CollectionInfo { id, smart: false, kind: kind.to_owned(), name, item_count, cover_ids, query: None, position });
@@ -218,7 +218,7 @@ pub fn random_item(conn: &Connection, id: i64, smart: bool) -> AppResult<Option<
     Ok(conn
         .query_row(
             "SELECT i.id FROM collection_item ci JOIN item i ON i.id = ci.item_id
-             WHERE ci.collection_id = ?1 AND i.hidden = 0 ORDER BY random() LIMIT 1",
+             WHERE ci.collection_id = ?1 AND i.hidden = 0 AND i.missing_since IS NULL ORDER BY random() LIMIT 1",
             [id],
             |r| r.get(0),
         )

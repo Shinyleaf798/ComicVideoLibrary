@@ -216,7 +216,8 @@ pub struct Proposal {
 /// nhentai 的种类 → 这里的种类、新建时名称用的语言
 fn map_type(nh_type: &str) -> Option<(&'static str, &'static str)> {
     match nh_type {
-        "artist" | "group" => Some(("author", "ja-Latn")),
+        "artist" => Some(("author", "ja-Latn")),
+        "group" => Some(("group", "ja-Latn")), // 社团（用户决定 2026-12-11：和作者分开）
         "parody" => Some(("parody", "en")),
         "character" => Some(("character", "ja-Latn")),
         "tag" => Some(("tag", "en")),
@@ -225,7 +226,7 @@ fn map_type(nh_type: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn kind_order(kind: &str) -> usize {
-    ["author", "parody", "character", "tag"].iter().position(|k| *k == kind).unwrap_or(9)
+    ["author", "group", "parody", "character", "tag"].iter().position(|k| *k == kind).unwrap_or(9)
 }
 
 /// 和现在的资料比对，做成「建议」
@@ -263,7 +264,7 @@ pub fn propose(conn: &Connection, item_id: i64, gallery: &Gallery, prefs: &Fetch
     for (nh_type, name) in &gallery.tags {
         let Some((kind, _)) = map_type(nh_type) else { continue };
         let zh = if nh_type == "parody" && name == "original" { Some("原创") } else if kind == "tag" { tag_zh(name) } else { None };
-        // 社团和作者同名（很多同人志是同一个人）就只列一次
+        // 同种类、同名的只列一次（社团和作者同名的是两种，各列一次：作者照旧、另外建一个社团）
         if entities.iter().any(|e| e.kind == kind && norm(&e.name) == norm(name)) {
             continue;
         }
@@ -298,7 +299,7 @@ pub fn propose(conn: &Connection, item_id: i64, gallery: &Gallery, prefs: &Fetch
 /// 标签不这样猜（一部作品的标签很多，猜错的机会太大）
 fn pair_with_existing(conn: &Connection, item_id: i64, entities: &mut [ProposedEntity]) -> AppResult<()> {
     let linked = catalog::item_entities(conn, item_id)?;
-    for kind in ["author", "parody", "series", "character"] {
+    for kind in ["author", "group", "parody", "series", "character"] {
         let matched: Vec<i64> = entities.iter().filter_map(|e| e.existing.as_ref().map(|x| x.id)).collect();
         let leftover: Vec<&Entity> = linked.iter().filter(|e| e.kind == kind && !matched.contains(&e.id)).collect();
         let unmatched: Vec<usize> =
@@ -339,7 +340,7 @@ pub struct ApplyInput {
 
 fn lang_for(kind: &str) -> &'static str {
     match kind {
-        "author" | "character" => "ja-Latn",
+        "author" | "group" | "character" => "ja-Latn",
         _ => "en",
     }
 }
