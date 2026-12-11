@@ -136,6 +136,8 @@ export interface Title {
   lang: Lang;
   value: string;
   isAuto: boolean;
+  /** 简短写法（后端算好的，只给显示用；存的时候不看） */
+  short?: string;
 }
 
 export interface EntityHit extends Entity {
@@ -383,6 +385,9 @@ export const api = {
   getFetchPrefs: () => invoke<FetchPrefs>("get_fetch_prefs"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fetchStatus: (itemIds: number[]) => invoke<FetchStatus[]>("fetch_status", { itemIds }),
+  /** 「从库里移除」的作品（设置页可以恢复） */
+  listHiddenItems: (kind: Kind) => invoke<(ItemSummary & { location: string })[]>("list_hidden_items", { kind }),
+  unhideItems: (ids: number[]) => invoke<number>("unhide_items", { ids }),
   /** 标签页的「可能是同一个」：留 keep、把 merge 并进去 */
   mergeSuggestions: (scope: Kind) =>
     invoke<{ keep: Entity; merge: Entity; shared: number }[]>("merge_suggestions", { scope }),

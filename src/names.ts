@@ -44,10 +44,23 @@ export const TAG_PAGE_KINDS: Record<Kind, EntityKind[]> = {
   video: [...KINDS_FOR.video, "site"],
 };
 
+/** 作品大标题先用哪个语言（选的那个没有就照显示顺序往下找） */
+export type TitleLang = "ja-Latn" | "ja" | "zh";
+/** 完整 = 照网站（带 [社团 (作者)]、[中国翻訳]）；简短 = 只留作品名 */
+export type TitleStyle = "full" | "short";
+
 export interface NamePrefs {
   order: Lang[];
+  titleLang: TitleLang;
+  titleStyle: TitleStyle;
 }
-export const DEFAULT_NAMES: NamePrefs = { order: ["zh", "ja", "ja-Latn", "en"] };
+export const DEFAULT_NAMES: NamePrefs = { order: ["zh", "ja", "ja-Latn", "en"], titleLang: "ja-Latn", titleStyle: "full" };
+
+/** 作品标题的设置（后端 catalog::title_prefs 读同一个 `names`） */
+export function useTitlePrefs(): [Pick<NamePrefs, "titleLang" | "titleStyle">, (patch: Partial<NamePrefs>) => void] {
+  const [prefs, setPrefs] = useSetting<NamePrefs>("names", DEFAULT_NAMES);
+  return [{ titleLang: prefs.titleLang, titleStyle: prefs.titleStyle }, setPrefs];
+}
 
 /** 现在的显示顺序（缺的语言照默认补在后面） */
 export function useNameOrder(): [Lang[], (order: Lang[]) => void] {

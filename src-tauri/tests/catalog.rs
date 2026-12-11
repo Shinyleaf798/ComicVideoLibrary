@@ -111,8 +111,8 @@ fn titles_and_romaji() {
         &conn,
         id,
         vec![
-            Title { lang: "zh".into(), value: "富豪一族的女婿".into(), is_auto: false },
-            Title { lang: "ja".into(), value: "東京".into(), is_auto: false },
+            Title { lang: "zh".into(), value: "富豪一族的女婿".into(), is_auto: false, ..Default::default() },
+            Title { lang: "ja".into(), value: "東京".into(), is_auto: false, ..Default::default() },
         ],
     )
     .unwrap();
@@ -121,7 +121,7 @@ fn titles_and_romaji() {
     assert!(romaji.is_auto);
     // 显示顺序：默认中文优先
     let shown: String = conn
-        .query_row(&format!("SELECT {} FROM item i WHERE i.id = ?1", catalog::title_sql(&catalog::name_order(&conn))), [id], |r| r.get(0))
+        .query_row(&format!("SELECT {} FROM item i WHERE i.id = ?1", catalog::item_title_sql(&conn)), [id], |r| r.get(0))
         .unwrap();
     assert_eq!(shown, "富豪一族的女婿");
     // 搜罗马字找得到（「匹配：罗马字」）
@@ -133,8 +133,8 @@ fn titles_and_romaji() {
         &conn,
         id,
         vec![
-            Title { lang: "ja".into(), value: "東京".into(), is_auto: false },
-            Title { lang: "ja-Latn".into(), value: "Edo".into(), is_auto: false },
+            Title { lang: "ja".into(), value: "東京".into(), is_auto: false, ..Default::default() },
+            Title { lang: "ja-Latn".into(), value: "Edo".into(), is_auto: false, ..Default::default() },
         ],
     )
     .unwrap();

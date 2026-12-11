@@ -65,6 +65,7 @@ npm run typecheck
   新建、查找、提示、合并都要带 scope；漫画的标签不能连到视频上（`catalog::link` 会拒绝）。
   第 5 版以前共用的，开软件时 `catalog::split_mixed_scopes` 会拆开。
 - **所有列出作品的查询都要加 `i.hidden = 0`**（从库里移除的作品）。只有 `get_item`（打开单一作品）不过滤。
+  设置页「已移除的作品」（`list_hidden_items` / `unhide_items`）可以放回库里；扫描不会改 `hidden`。
 - 批量编辑的撤销只记最后一次（setting 的 `undo_batch`，前端设不到）。Ctrl+Z 在 App.tsx，焦点在输入框时让给输入框。
 - 筛选页改条件用 `replace(view)`（不多记一笔历史）；详情页的标签点了是「选取」，再「同时搜索这 N 个条件」。
 - 种类 **parody =「作品」**（出自哪部动漫 / 游戏，例如 FGO）和 **series =「系列」**（同一部作品分好几集）分开（用户决定，2026-12-10）。
@@ -77,6 +78,12 @@ npm run typecheck
   名字对不上时（例如 `sousou no frieren` vs 文件夹来的「葬送的福利连」）：同种类里抓到的对不上的只有一个、作品原本的也只有一个
   → 当成同一个（fetch.rs 的 `pair_with_existing`，作者 / 作品 / 系列 / 角色，标签不猜）。已经重复的在标签页有
   「可能是同一个」合并建议（catalog::merge_suggestions：一边只有中日文名、一边只有英文 / 罗马字，作品完全重叠）。
+  标题照网站完整存，括号都留着（用户决定 2026-12-11）：日文大标题 → ja，英文大标题 → ja-Latn；
+  中文标题从英文标题「|」后面汉化组加的那段拿（`catalog::zh_from_english`，原本没有中文才默认勾）。
+  大标题照设置 `names.titleLang`（罗马字 默认 / 日文 / 中文，自动生成的罗马字不算），没有就照名称顺序，再没有才用文件夹名；
+  `names.titleStyle = short` 时经过 SQL 函数 `short_title`（db::open 注册，`catalog::short_title`：取「|」前面、去括号），
+  简短版不存，显示时算（用户决定 2026-12-11）。`Title.short` 只给详情页显示用。
+  以前存的去掉括号的简短版，再抓时默认换成完整的（不算冲突）。`item_title.full`（第 9 版）、`item.title_lang`（第 11 版，第 12 版清空）已经不用。
   HTTP 用 ureq + native-tls，证书用 Windows 系统的（`RootCerts::PlatformVerifier`），ureq 自带的根证书清单在这台电脑验证不过。
 - 从文件夹名生成标签的规则表在 `folder_tags.rs` 的 `RULES`（作者系列 / 动漫系列 / 标签系列）。
   已知不完美：「动漫系列/某作品/下一层」一律当角色（「动漫系列/X」本身是「作品」），其实有些是作者 / 社团 —— 目前只能在标签管理页删掉重建（还不能改种类）。

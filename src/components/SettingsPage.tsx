@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, Keyboard, Plus, RefreshCw, RotateCcw, Tags, X } from "lucide-react";
-import { api, errorText, type AppInfo, type LibraryDir } from "../api";
+import { BookOpen, ChevronDown, ChevronUp, Film, Keyboard, Plus, RefreshCw, RotateCcw, Tags, Undo2, X } from "lucide-react";
+import { api, errorText, media, type AppInfo, type ItemSummary, type Kind, type LibraryDir } from "../api";
 import { formatDate } from "../format";
 import {
   ACTION_GROUPS,
@@ -15,7 +15,7 @@ import {
   type KeyMap,
 } from "../keys";
 import { useFetchPrefs } from "../fetchPrefs";
-import { LANG_LABEL, useNameOrder } from "../names";
+import { LANG_LABEL, useNameOrder, useTitlePrefs } from "../names";
 import { useSetting } from "../settings";
 import Segmented from "./Segmented";
 import { DEFAULT_HOME, type HomePrefs } from "./HomeSections";
@@ -40,6 +40,7 @@ export default function SettingsPage(props: {
       <ReaderSection />
       <KeysSection />
       <FetchSection />
+      <HiddenSection />
       <InfoSection />
     </main>
   );
@@ -175,6 +176,7 @@ function LibrarySection(props: { dirs: LibraryDir[]; scanning: boolean; onAddDir
 function DisplaySection(): React.JSX.Element {
   const [home, setHome] = useSetting<HomePrefs>("home", DEFAULT_HOME);
   const [order, setOrder] = useNameOrder();
+  const [titlePrefs, setTitlePrefs] = useTitlePrefs();
   const move = (index: number, delta: -1 | 1): void => {
     const next = [...order];
     const [lang] = next.splice(index, 1);
@@ -183,6 +185,27 @@ function DisplaySection(): React.JSX.Element {
   };
   return (
     <Section title="显示">
+      <Row label="作品标题语言" hint="作品的大标题和卡片上的名字先用哪个语言；这部没有就照下面的「名称显示顺序」往下找">
+        <Segmented
+          options={[
+            ["ja-Latn", "罗马字"],
+            ["ja", "日文"],
+            ["zh", "中文"],
+          ]}
+          value={titlePrefs.titleLang}
+          onChange={(titleLang) => setTitlePrefs({ titleLang })}
+        />
+      </Row>
+      <Row label="作品标题样式" hint="完整：照网站，带 [社团 (作者)]、[中国翻訳]、[DL版]；简短：只留作品名">
+        <Segmented
+          options={[
+            ["full", "完整"],
+            ["short", "简短"],
+          ]}
+          value={titlePrefs.titleStyle}
+          onChange={(titleStyle) => setTitlePrefs({ titleStyle })}
+        />
+      </Row>
       <Row label="名称显示顺序" hint="一个名称有好几种语言时先显示哪种；排第一的没有就往下退（像 nhentai 就是罗马字优先）">
         <ol className="flex flex-col gap-1">
           {order.map((lang, i) => (
@@ -542,6 +565,110 @@ function InfoSection(): React.JSX.Element {
           </div>
         ))}
       </dl>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------- 已移除的作品
+
+/** 「从库里移除」的作品：列出来、可以放回库里（硬盘上的文件本来就没动） */
+function HiddenSection(): React.JSX.Element {
+  const [kind, setKind] = useState<Kind>("manga");
+  const [items, setItems] = useState<(ItemSummary & { location: string })[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setItems(null);
+    api.listHiddenItems(kind).then(setItems, (e: unknown) => setError(errorText(e)));
+  }, [kind]);
+
+  const restore = (ids: number[]): void => {
+    setError(null);
+    api.unhideItems(ids).then(
+      (n) => {
+        setItems((list) => list?.filter((it) => !ids.includes(it.id)) ?? null);
+        setNotice(`已经恢复 ${n} 部，回到首页就看得到`);
+      },
+      (e: unknown) => setError(errorText(e)),
+    );
+  };
+
+  return (
+    <Section
+      title="已移除的作品"
+      action={
+        items && items.length > 1 ? (
+          <button
+            type="button"
+            onClick={() => restore(items.map((it) => it.id))}
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] hover:bg-control"
+          >
+            <Undo2 className="size-3.5" aria-hidden="true" />
+            全部恢复（{items.length}）
+          </button>
+        ) : undefined
+      }
+    >
+      <p className="text-xs text-ink-dim">
+        在首页「多选编辑 → 从库里移除」的作品。硬盘上的文件没有动，重新扫描也不会自己跑回来；在这里恢复，标签、进度、资料都还在。
+      </p>
+      <div>
+        <Segmented
+          options={[
+            ["manga", "漫画"],
+            ["video", "视频"],
+          ]}
+          value={kind}
+          onChange={(k) => {
+            setNotice(null);
+            setKind(k);
+          }}
+        />
+      </div>
+      {error && <p className="text-[13px] text-accent">{error}</p>}
+      {notice && <p className="text-[13px] text-ink-dim">{notice}</p>}
+      {items === null ? (
+        <p className="text-[13px] text-ink-dim">读取中…</p>
+      ) : items.length === 0 ? (
+        <p className="text-[13px] text-ink-dim">没有已移除的{kind === "manga" ? "漫画" : "视频"}。</p>
+      ) : (
+        <ul className="flex max-h-[420px] flex-col gap-1.5 overflow-y-auto pr-1">
+          {items.map((it) => {
+            const Icon = it.kind === "manga" ? BookOpen : Film;
+            return (
+              <li key={it.id} className="flex items-center gap-3 rounded-lg bg-control px-2.5 py-2">
+                <span
+                  className={`relative shrink-0 overflow-hidden rounded bg-border ${
+                    it.kind === "manga" ? "aspect-[1/1.414] w-9" : "aspect-video w-16"
+                  }`}
+                >
+                  {it.hasThumb ? (
+                    <img src={media.thumb(it.id)} alt="" loading="lazy" className="size-full object-contain" />
+                  ) : (
+                    <Icon className="absolute top-1/2 left-1/2 size-4 -translate-1/2 text-white/30" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px]">{it.title}</span>
+                  <span className="block truncate text-[11px] text-ink-dim" title={it.location}>
+                    {it.location}
+                    {it.missing && "（找不到文件）"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => restore([it.id])}
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] hover:bg-panel"
+                >
+                  <Undo2 className="size-3.5" aria-hidden="true" />
+                  恢复
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </Section>
   );
 }

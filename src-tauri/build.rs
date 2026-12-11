@@ -76,6 +76,8 @@ const COMMANDS: &[&str] = &[
     "open_url",
     "merge_suggestions",
     "fetch_status",
+    "list_hidden_items",
+    "unhide_items",
 ];
 
 fn main() {

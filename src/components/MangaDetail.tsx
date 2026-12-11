@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpen, FolderOpen, Star } from "lucide-react";
+import { ArrowLeft, BookOpen, ChevronDown, FolderOpen, Star } from "lucide-react";
 import { api, errorText, media, type FilterQuery, type ItemDetail, type ItemSummary, type SourceInfo } from "../api";
 import { formatDate, formatSize } from "../format";
 import AddToCollection from "./AddToCollection";
@@ -39,6 +39,8 @@ export default function MangaDetail(props: {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  /** 资料框展开了没（平常收起） */
+  const [infoOpen, setInfoOpen] = useState(false);
 
   // reloadKey：从阅读器回来时重新查，阅读进度才会更新
   useEffect(() => {
@@ -89,13 +91,16 @@ export default function MangaDetail(props: {
 
       <div className="flex gap-8">
         {/* 封面：用第 1 页的原图（比缩略图清楚）；硬盘没接上时退回本机的缩略图 */}
-        <div className="relative aspect-[2/3] w-[300px] shrink-0 overflow-hidden rounded-lg bg-control">
+        {/* 照图片本身的比例（像 nhentai），self-start：不要被右边的资料拉高、上下留空 */}
+        <div className="w-[300px] shrink-0 self-start overflow-hidden rounded-lg">
           {item.online ? (
-            <img src={media.page(item.id, 1)} alt="封面" className="size-full object-cover" />
+            <img src={media.page(item.id, 1)} alt="封面" className="block h-auto max-h-[640px] w-full object-contain" />
           ) : item.hasThumb ? (
-            <img src={media.thumb(item.id)} alt="封面" className="size-full object-cover opacity-70" />
+            <img src={media.thumb(item.id)} alt="封面" className="block h-auto max-h-[640px] w-full object-contain opacity-70" />
           ) : (
-            <BookOpen className="absolute top-1/2 left-1/2 size-16 -translate-1/2 text-white/20" aria-hidden="true" />
+            <div className="relative aspect-[1/1.414] bg-control">
+              <BookOpen className="absolute top-1/2 left-1/2 size-16 -translate-1/2 text-white/20" aria-hidden="true" />
+            </div>
           )}
         </div>
 
@@ -133,21 +138,47 @@ export default function MangaDetail(props: {
             version={titleVersion}
           />
 
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 rounded-lg border border-control bg-panel px-4 py-3.5 text-[13px]">
-            {info.map(([label, value]) => (
-              <div key={label}>
-                <div className="text-xs text-ink-dim">{label}</div>
-                <div className="mt-0.5">{value}</div>
-              </div>
-            ))}
-            <div className="col-span-full">
-              <div className="text-xs text-ink-dim">位置</div>
-              <div className="mt-0.5 break-all">
-                {item.location}
-                {!item.online && <span className="ml-2 text-marker">（{item.missing ? "找不到文件" : "离线"}）</span>}
+          {/* 资料框：平常收起，只显示前 4 项；展开才有上次阅读、打开次数、位置、来源。
+              展开 / 收起用 grid-template-rows 0fr ↔ 1fr 做高度动画（不用量高度） */}
+          <div className="relative rounded-lg border border-control bg-panel px-4 py-3.5 pr-24 text-[13px]">
+            <button
+              type="button"
+              onClick={() => setInfoOpen((v) => !v)}
+              aria-expanded={infoOpen}
+              className="absolute top-3 right-3 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-dim hover:bg-control hover:text-ink"
+            >
+              {infoOpen ? "收起" : "更多"}
+              <ChevronDown className={`size-3.5 transition-transform duration-300 ${infoOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+            </button>
+            <div className="grid grid-cols-4 gap-3">
+              {info.slice(0, 4).map(([label, value]) => (
+                <InfoCell key={label} label={label} value={value} />
+              ))}
+            </div>
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                infoOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+              }`}
+              // 收起时里面的按钮不要被 Tab 选到
+              inert={!infoOpen}
+            >
+              {/* 收起时也留着（按编号抓取资料要用到来源），只是高度是 0 */}
+              <div className="min-h-0 overflow-hidden">
+                <div className="grid grid-cols-4 gap-3 pt-3">
+                  {info.slice(4).map(([label, value]) => (
+                    <InfoCell key={label} label={label} value={value} />
+                  ))}
+                  <div className="col-span-full">
+                    <div className="text-xs text-ink-dim">位置</div>
+                    <div className="mt-0.5 break-all">
+                      {item.location}
+                      {!item.online && <span className="ml-2 text-marker">（{item.missing ? "找不到文件" : "离线"}）</span>}
+                    </div>
+                  </div>
+                  <SourcesSection itemId={item.id} onChange={setSources} onOpen={onOpen} />
+                </div>
               </div>
             </div>
-            <SourcesSection itemId={item.id} onChange={setSources} onOpen={onOpen} />
           </div>
 
           <div className="flex flex-wrap gap-2.5">
@@ -218,7 +249,7 @@ export default function MangaDetail(props: {
             className="flex flex-col gap-1.5 text-center text-xs text-ink-dim enabled:hover:text-ink"
           >
             <span
-              className={`relative block aspect-[2/3] overflow-hidden rounded bg-control ${
+              className={`relative block aspect-[1/1.414] overflow-hidden rounded bg-control ${
                 n === readPage ? "outline-2 outline-offset-2 outline-accent" : ""
               }`}
             >
@@ -227,7 +258,7 @@ export default function MangaDetail(props: {
                   src={media.pageThumb(item.id, n)}
                   alt=""
                   loading="lazy"
-                  className="absolute inset-0 size-full object-cover"
+                  className="absolute inset-0 size-full object-contain"
                   // 生成失败（例如格式不支持）就只留页码
                   onError={(e) => (e.currentTarget.style.display = "none")}
                 />
@@ -261,5 +292,15 @@ export default function MangaDetail(props: {
         />
       )}
     </main>
+  );
+}
+
+/** 资料框的一格：小字标题 + 内容 */
+function InfoCell(props: { label: string; value: React.ReactNode }): React.JSX.Element {
+  return (
+    <div>
+      <div className="text-xs text-ink-dim">{props.label}</div>
+      <div className="mt-0.5">{props.value}</div>
+    </div>
   );
 }

@@ -90,8 +90,8 @@ export default function SearchPage(props: {
                   {other && <span className="-mt-1.5 truncate text-xs text-ink-dim">{other}</span>}
                   <span className="grid grid-cols-4 gap-1.5">
                     {e.coverIds.map((id) => (
-                      <span key={id} className={`overflow-hidden rounded bg-control ${isManga ? "aspect-[2/3]" : "aspect-video"}`}>
-                        <img src={media.thumb(id)} alt="" loading="lazy" className="size-full object-cover" />
+                      <span key={id} className={`overflow-hidden rounded bg-control ${isManga ? "aspect-[1/1.414]" : "aspect-video"}`}>
+                        <img src={media.thumb(id)} alt="" loading="lazy" className={`size-full ${isManga ? "object-contain" : "object-cover"}`} />
                       </span>
                     ))}
                   </span>

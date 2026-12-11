@@ -169,28 +169,7 @@ pub fn parse_gallery(body: &str) -> AppResult<Gallery> {
     })
 }
 
-/// 去掉标题前后的 [作者]、(活动)、[中国翻訳] 这些括号
-pub fn clean_title(title: &str) -> String {
-    let mut t = title.trim();
-    loop {
-        let before = t;
-        for (open, close) in [('[', ']'), ('(', ')'), ('【', '】'), ('（', '）')] {
-            if t.starts_with(open) {
-                if let Some(end) = t.find(close) {
-                    t = t[end + close.len_utf8()..].trim_start();
-                }
-            }
-            if t.ends_with(close) {
-                if let Some(start) = t.rfind(open) {
-                    t = t[..start].trim_end();
-                }
-            }
-        }
-        if t == before {
-            return t.to_owned();
-        }
-    }
-}
+pub use crate::catalog::clean_title;
 
 // ---------------------------------------------------------------- 建议
 
@@ -252,19 +231,30 @@ fn kind_order(kind: &str) -> usize {
 /// 和现在的资料比对，做成「建议」
 pub fn propose(conn: &Connection, item_id: i64, gallery: &Gallery, prefs: &FetchPrefs) -> AppResult<Proposal> {
     let scope: String = conn.query_row("SELECT kind FROM item WHERE id = ?1", [item_id], |r| r.get(0)).map_err(|_| msg("找不到这个作品"))?;
-    let current: HashMap<String, String> = catalog::item_titles(conn, item_id)?.into_iter().map(|t| (t.lang, t.value)).collect();
+    let current: HashMap<String, Title> = catalog::item_titles(conn, item_id)?.into_iter().map(|t| (t.lang.clone(), t)).collect();
     let mut titles = Vec::new();
-    // 日文标题 → 日文；pretty（干净的英文 / 罗马字）→ 罗马字
-    for (lang, fetched) in [("ja", clean_title(&gallery.title_japanese)), ("ja-Latn", gallery.title_pretty.trim().to_owned())] {
+    // 标题直接用网站上的完整写法（带 [社团 (作者)]、[中国翻訳]、[DL版] 这些括号；用户决定，2026-12-11）：
+    // 日文大标题 → 日文；英文大标题 → 罗马字（nhentai 的英文标题大多是罗马字）
+    let english = if gallery.title_english.trim().is_empty() { gallery.title_pretty.trim() } else { gallery.title_english.trim() };
+    for (lang, fetched) in [("ja", gallery.title_japanese.trim().to_owned()), ("ja-Latn", english.to_owned())] {
         if fetched.is_empty() {
             continue;
         }
-        let now = current.get(lang).cloned();
-        let checked = now.is_none();
-        if now.as_deref() == Some(fetched.as_str()) {
+        let now = current.get(lang);
+        if now.is_some_and(|t| t.value == fetched) {
             continue; // 一样就不用列
         }
-        titles.push(ProposedTitle { lang: lang.to_owned(), current: now, fetched, checked });
+        // 现在是空的、自动生成的、或是以前存的「去掉括号的简短版」→ 默认勾（换成完整的）；
+        // 其他不一样的是冲突，默认不勾
+        let checked = now.is_none_or(|t| t.is_auto || t.value == clean_title(&fetched) || t.value == gallery.title_pretty.trim());
+        titles.push(ProposedTitle { lang: lang.to_owned(), current: now.map(|t| t.value.clone()), fetched, checked });
+    }
+    // 中文：英文标题「|」后面汉化组加的中文名。原本没有中文才默认勾
+    if let Some(zh) = catalog::zh_from_english(english) {
+        let now = current.get("zh");
+        if now.is_none_or(|t| t.value != zh) {
+            titles.push(ProposedTitle { lang: "zh".into(), current: now.map(|t| t.value.clone()), fetched: zh, checked: now.is_none() });
+        }
     }
 
     let linked_ids: Vec<i64> = catalog::item_entities(conn, item_id)?.into_iter().map(|e| e.id).collect();
@@ -367,6 +357,7 @@ pub fn apply(conn: &Connection, item_id: i64, input: ApplyInput) -> AppResult<us
             .map(|t| Title { is_auto: t.is_auto && t.lang == "ja-Latn", ..t })
             .collect();
         changed += input.titles.len();
+        // 网站上的第一个标题（英文大标题）写进来了 → 顶部就显示它
         titles.extend(input.titles.into_iter().map(|t| Title { is_auto: false, ..t }));
         catalog::save_item_titles(&tx, item_id, titles)?;
     }
@@ -425,7 +416,7 @@ pub fn auto_apply(conn: &Connection, proposal: &Proposal) -> AppResult<usize> {
         .titles
         .iter()
         .filter(|t| t.checked)
-        .map(|t| Title { lang: t.lang.clone(), value: t.fetched.clone(), is_auto: false })
+        .map(|t| Title { lang: t.lang.clone(), value: t.fetched.clone(), is_auto: false, ..Default::default() })
         .collect();
     let entities = proposal
         .entities

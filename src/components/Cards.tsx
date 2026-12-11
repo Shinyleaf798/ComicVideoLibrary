@@ -33,7 +33,7 @@ export function MangaCard(props: { item: ItemSummary; onOpen: () => void }): Rea
       type="button"
       onClick={onOpen}
       title={item.title}
-      className={`group relative block aspect-[2/3] overflow-hidden rounded-md bg-control text-left text-white ${
+      className={`group relative block aspect-[1/1.414] overflow-hidden rounded-md bg-control text-left text-white ${
         item.online ? "" : "opacity-60"
       }`}
     >
@@ -42,7 +42,7 @@ export function MangaCard(props: { item: ItemSummary; onOpen: () => void }): Rea
           src={media.thumb(item.id)}
           alt=""
           loading="lazy"
-          className="absolute inset-0 size-full object-cover transition-transform group-hover:scale-[1.03]"
+          className="absolute inset-0 size-full object-contain transition-transform group-hover:scale-[1.03]"
         />
       ) : (
         <BookOpen className="absolute top-[38%] left-1/2 size-10 -translate-1/2 text-white/20" aria-hidden="true" />
@@ -161,7 +161,13 @@ function Cover(props: { item: ItemSummary; className?: string }): React.JSX.Elem
   return (
     <span className={`relative block overflow-hidden bg-control ${item.online ? "" : "opacity-60"} ${className}`}>
       {item.hasThumb ? (
-        <img src={media.thumb(item.id)} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+        <img
+          src={media.thumb(item.id)}
+          alt=""
+          loading="lazy"
+          // 漫画封面完整显示不裁剪（比例不一的留底色）；视频填满
+          className={`absolute inset-0 size-full ${item.kind === "manga" ? "object-contain" : "object-cover"}`}
+        />
       ) : (
         <Icon className="absolute top-1/2 left-1/2 size-8 -translate-1/2 text-white/20" aria-hidden="true" />
       )}
@@ -176,7 +182,7 @@ export function PickCard(props: { item: ItemSummary; onOpen: () => void }): Reac
   return (
     <button type="button" onClick={onOpen} title={item.title} className="group flex min-w-0 flex-col gap-1.5 text-left">
       <span className="relative block">
-        <Cover item={item} className={`${isManga ? "aspect-[2/3]" : "aspect-video"} rounded-md`} />
+        <Cover item={item} className={`${isManga ? "aspect-[1/1.414]" : "aspect-video"} rounded-md`} />
         <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">
           {isManga ? `${item.pageCount ?? "?"}P` : formatDuration(item.durationS)}
         </span>

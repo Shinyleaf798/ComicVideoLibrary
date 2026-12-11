@@ -25,6 +25,68 @@ pub const ENTITY_KINDS: &[&str] = &["author", "parody", "series", "character", "
 /// 默认的显示语言顺序：中文 → 日文 → 罗马字 → 英文（设置里可以改，例如改成 nhentai 那样罗马字优先）
 pub const DEFAULT_ORDER: &[&str] = &["zh", "ja", "ja-Latn", "en"];
 
+/// 作品大标题怎么显示（存在 setting 的 `names`：{"titleLang": "ja-Latn", "titleStyle": "short"}）
+#[derive(Debug, Clone)]
+pub struct TitlePrefs {
+    /// 大标题先用哪个语言：ja-Latn（网站上的第一个，默认）/ ja / zh；没有就照显示顺序往下找
+    pub lang: String,
+    /// 简短：去掉 [社团 (作者)]、[中国翻訳]、[DL版] 这些括号和「|」后面汉化组加的那段
+    pub short: bool,
+}
+
+pub fn title_prefs(conn: &Connection) -> TitlePrefs {
+    let v: Option<serde_json::Value> = conn
+        .query_row("SELECT value_json FROM setting WHERE key = 'names'", [], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok());
+    let get = |key: &str| v.as_ref().and_then(|v| v.get(key)).and_then(|x| x.as_str()).map(str::to_owned);
+    TitlePrefs {
+        lang: get("titleLang").filter(|l| ["ja-Latn", "ja", "zh"].contains(&l.as_str())).unwrap_or_else(|| "ja-Latn".into()),
+        short: get("titleStyle").as_deref() == Some("short"),
+    }
+}
+
+/// 去掉标题前后的 [作者]、(活动)、[中国翻訳] 这些括号
+pub fn clean_title(title: &str) -> String {
+    let mut t = title.trim();
+    loop {
+        let before = t;
+        for (open, close) in [('[', ']'), ('(', ')'), ('【', '】'), ('（', '）')] {
+            if t.starts_with(open) {
+                if let Some(end) = t.find(close) {
+                    t = t[end + close.len_utf8()..].trim_start();
+                }
+            }
+            if t.ends_with(close) {
+                if let Some(start) = t.rfind(open) {
+                    t = t[..start].trim_end();
+                }
+            }
+        }
+        if t == before {
+            return t.to_owned();
+        }
+    }
+}
+
+/// 简短标题：只取「|」前面那段（后面是汉化组加的中文名），再去掉前后的括号
+pub fn short_title(title: &str) -> String {
+    let head = title.split('|').next().unwrap_or(title);
+    let short = clean_title(head);
+    if short.is_empty() { clean_title(title) } else { short }
+}
+
+/// 英文标题「|」后面汉化组加的中文名：`Choumei Elf … | 長壽精靈和弟子的自慰直播♥ (Sousou no Frieren) [Chinese]`
+/// → `長壽精靈和弟子的自慰直播♥`。没有「|」或后面不是中日文字 → None
+pub fn zh_from_english(title: &str) -> Option<String> {
+    let (_, tail) = title.rsplit_once('|')?;
+    let zh = clean_title(tail);
+    let cjk = zh.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    (cjk && !zh.is_empty()).then_some(zh)
+}
+
 /// 设置里的显示语言顺序（存在 setting 的 `names`：{"order": ["ja-Latn", "en", "zh", "ja"]}）
 pub fn name_order(conn: &Connection) -> Vec<String> {
     let stored: Option<String> = conn
@@ -50,14 +112,27 @@ pub fn name_order(conn: &Connection) -> Vec<String> {
     out
 }
 
-/// 作品显示用的标题（SQL 片段）：按显示顺序挑第一个有的语言，都没有就用文件名 `i.name`
-pub fn title_sql(order: &[String]) -> String {
-    let parts: Vec<String> = order
+/// 作品显示用的标题（SQL 片段），照现在的设置
+pub fn item_title_sql(conn: &Connection) -> String {
+    title_sql(&name_order(conn), &title_prefs(conn))
+}
+
+/// 作品显示用的标题（SQL 片段）：先用设置的「大标题语言」（自动生成的罗马字不算），没有就按显示顺序挑第一个有的，
+/// 都没有就用文件名 `i.name`。简短模式经过 SQL 函数 `short_title`（db::open 注册的）
+pub fn title_sql(order: &[String], prefs: &TitlePrefs) -> String {
+    let lang = if LANGS.contains(&prefs.lang.as_str()) { prefs.lang.as_str() } else { "ja-Latn" };
+    let first = format!("(SELECT t.value FROM item_title t WHERE t.item_id = i.id AND t.lang = '{lang}' AND t.is_auto = 0)");
+    let parts: Vec<String> = std::iter::once(first).chain(order
         .iter()
         .filter(|l| LANGS.contains(&l.as_str()))
-        .map(|l| format!("(SELECT t.value FROM item_title t WHERE t.item_id = i.id AND t.lang = '{l}')"))
+        .map(|l| format!("(SELECT t.value FROM item_title t WHERE t.item_id = i.id AND t.lang = '{l}')")))
         .collect();
-    format!("COALESCE({}, i.name)", parts.join(", "))
+    let titles = format!("COALESCE({})", parts.join(", "));
+    if prefs.short {
+        format!("COALESCE(short_title({titles}), i.name)")
+    } else {
+        format!("COALESCE({titles}, i.name)")
+    }
 }
 
 // ---------------------------------------------------------------- 资料形状
@@ -98,13 +173,16 @@ pub struct Entity {
     pub item_count: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Title {
     pub lang: String,
     pub value: String,
     #[serde(default)]
     pub is_auto: bool,
+    /// 简短写法（只给前端显示用，存的时候不看）
+    #[serde(default, skip_deserializing)]
+    pub short: String,
 }
 
 // ---------------------------------------------------------------- 名称清理
@@ -417,7 +495,10 @@ pub fn delete_entity(conn: &Connection, id: i64) -> AppResult<()> {
 
 pub fn item_titles(conn: &Connection, item_id: i64) -> AppResult<Vec<Title>> {
     let mut stmt = conn.prepare("SELECT lang, value, is_auto FROM item_title WHERE item_id = ?1")?;
-    let rows = stmt.query_map([item_id], |r| Ok(Title { lang: r.get(0)?, value: r.get(1)?, is_auto: r.get(2)? }))?;
+    let rows = stmt.query_map([item_id], |r| {
+        let value: String = r.get(1)?;
+        Ok(Title { lang: r.get(0)?, short: short_title(&value), value, is_auto: r.get(2)? })
+    })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

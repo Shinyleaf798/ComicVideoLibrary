@@ -125,6 +125,8 @@ pub fn run() {
             commands::open_url,
             commands::merge_suggestions,
             commands::fetch_status,
+            commands::list_hidden_items,
+            commands::unhide_items,
         ])
         .setup(|app| {
             volume::quiet_errors();

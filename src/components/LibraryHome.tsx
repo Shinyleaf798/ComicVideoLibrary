@@ -17,7 +17,7 @@ const SORTS: [SortKey, string][] = [
 
 /** 每行几部的选项；0 = 自动（按窗口宽度排） */
 const COLUMN_OPTIONS: Record<Kind, [number, string][]> = {
-  manga: [[0, "自动"], [4, "4"], [5, "5"], [6, "6"], [7, "7"], [8, "8"]],
+  manga: [[0, "自动"], [5, "5"], [6, "6"], [7, "7"]],
   video: [[0, "自动"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]],
 };
 
@@ -44,7 +44,8 @@ export default function LibraryHome(props: {
   const { kind, reloadKey, onOpen, onRead, onAddDir } = props;
   const [home, setHome] = useSetting<HomePrefs>("home", DEFAULT_HOME);
   const sort = home.sort[kind] ?? "added";
-  const columns = home.columns[kind] ?? 0;
+  // 以前存的、现在已经没有的选项（例如漫画的 4、8）→ 换成最接近的
+  const columns = nearestColumns(home.columns[kind] ?? 0, kind);
   const [page, setPageState] = useState(() => pageMemory.get(kind) ?? 1);
   /** query = 这批资料是用什么条件查的：条件变了网格才淡入，扫描中刷新同一页不会一直闪 */
   const [data, setData] = useState<{ items: ItemSummary[]; total: number; query: string } | null>(null);
@@ -307,4 +308,11 @@ export default function LibraryHome(props: {
       )}
     </main>
   );
+}
+
+/** 存的每行几部不在选项里时，换成最接近的那个（0 = 自动照旧） */
+function nearestColumns(n: number, kind: Kind): number {
+  if (n <= 0) return 0;
+  const choices = COLUMN_OPTIONS[kind].map(([v]) => v).filter((v) => v > 0);
+  return choices.reduce((best, v) => (Math.abs(v - n) < Math.abs(best - n) ? v : best), choices[0] ?? 0);
 }

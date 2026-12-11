@@ -70,6 +70,8 @@
     "allow-get-fetch-prefs",
     "allow-open-url",
     "allow-merge-suggestions",
+    "allow-list-hidden-items",
+    "allow-unhide-items",
     "allow-fetch-status"
   ]
 }

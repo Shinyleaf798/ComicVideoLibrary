@@ -47,15 +47,15 @@ fn proposal_rules() {
     let author = catalog::create_entity(&conn, "manga", "author", vec![NameInput { lang: Some("ja-Latn".into()), value: "emori uki".into(), is_alias: false, is_auto: false }]).unwrap();
     catalog::link(&conn, item, author, true).unwrap();
     let ntr = catalog::create_entity(&conn, "manga", "tag", vec![NameInput { lang: Some("zh".into()), value: "NTR".into(), is_alias: false, is_auto: false }]).unwrap();
-    catalog::save_item_titles(&conn, item, vec![Title { lang: "ja".into(), value: "富豪一族のムコ".into(), is_auto: false }]).unwrap();
+    catalog::save_item_titles(&conn, item, vec![Title { lang: "ja".into(), value: "富豪一族のムコ".into(), is_auto: false, ..Default::default() }]).unwrap();
 
     let gallery = fetch::parse_gallery(SAMPLE).unwrap();
     let p = fetch::propose(&conn, item, &gallery, &FetchPrefs::default()).unwrap();
 
     // 标题：日文现在有、不一样 → 冲突不勾；罗马字（自动生成的那个不算使用者填的）→ 勾
     let ja = p.titles.iter().find(|t| t.lang == "ja").unwrap();
-    assert_eq!(ja.fetched, "富豪一族のムコ 第1話", "括号都去掉");
-    assert!(!ja.checked, "冲突默认不覆盖");
+    assert_eq!(ja.fetched, "[江森うき] 富豪一族のムコ 第1話 (COMIC クリベロン DUMA) [中国翻訳]", "照网站完整存");
+    assert!(!ja.checked, "现在的标题是使用者的、不是简短版 → 冲突默认不覆盖");
 
     let find = |name: &str| p.entities.iter().find(|e| e.name == name);
     let e = find("emori uki").unwrap();
@@ -145,4 +145,79 @@ fn unfetched_filter_follows_status() {
     sources::mark_fetch(&conn, item, Ok(())).unwrap();
     assert_eq!(filter::count(&conn, &q).unwrap(), 0, "抓成功了就不算");
     assert!(sources::fetch_status(&conn, &[item]).unwrap()[0].error.is_none());
+}
+
+#[test]
+fn titles_use_full_site_text() {
+    let (_tmp, conn, item) = setup();
+    // 以前抓过：存的是去掉括号的简短版
+    catalog::save_item_titles(&conn, item, vec![Title { lang: "ja".into(), value: "僕以外インポの世界3 保険医編".into(), is_auto: false, ..Default::default() }]).unwrap();
+    let body = r#"{"id": 399896, "tags": [], "title": {
+        "english": "[Kaientai (Shuten Douji)] Boku Igai Inpo no Sekai 3 Hokeni Hen [Chinese] [Digital]",
+        "japanese": "[絵援隊 (酒呑童子)] 僕以外インポの世界3 保険医編 [中国翻訳] [DL版]",
+        "pretty": "Boku Igai Inpo no Sekai 3 Hokeni Hen"}}"#;
+    let p = fetch::propose(&conn, item, &fetch::parse_gallery(body).unwrap(), &FetchPrefs::default()).unwrap();
+    let ja = p.titles.iter().find(|t| t.lang == "ja").unwrap();
+    assert_eq!(ja.fetched, "[絵援隊 (酒呑童子)] 僕以外インポの世界3 保険医編 [中国翻訳] [DL版]", "照网站完整存");
+    assert!(ja.checked, "旧的简短版不算冲突，默认换成完整的");
+    fetch::auto_apply(&conn, &p).unwrap();
+
+    let titles = catalog::item_titles(&conn, item).unwrap();
+    assert_eq!(titles.iter().find(|t| t.lang == "ja").unwrap().value, "[絵援隊 (酒呑童子)] 僕以外インポの世界3 保険医編 [中国翻訳] [DL版]");
+    assert_eq!(
+        titles.iter().find(|t| t.lang == "ja-Latn").unwrap().value,
+        "[Kaientai (Shuten Douji)] Boku Igai Inpo no Sekai 3 Hokeni Hen [Chinese] [Digital]"
+    );
+    let shown: String = conn
+        .query_row(&format!("SELECT {} FROM item i WHERE i.id = ?1", catalog::item_title_sql(&conn)), [item], |r| r.get(0))
+        .unwrap();
+    assert_eq!(shown, "[Kaientai (Shuten Douji)] Boku Igai Inpo no Sekai 3 Hokeni Hen [Chinese] [Digital]", "顶部用网站上的第一个标题");
+    let r = mylibrary_lib::search::search(&conn, "DL版", "manga", 10).unwrap();
+    assert_eq!(r.items.first().map(|h| h.id), Some(item), "括号里的也搜得到");
+
+    // 使用者自己改过的（不是简短版）→ 冲突，不覆盖
+    catalog::save_item_titles(&conn, item, vec![Title { lang: "ja".into(), value: "我自己取的名字".into(), is_auto: false, ..Default::default() }]).unwrap();
+    let p = fetch::propose(&conn, item, &fetch::parse_gallery(body).unwrap(), &FetchPrefs::default()).unwrap();
+    assert!(!p.titles.iter().find(|t| t.lang == "ja").unwrap().checked);
+}
+
+#[test]
+fn short_title_and_chinese_from_english() {
+    let en = "[Mimonel] Choumei Elf to Deshi no Jii Life | 長壽精靈和弟子的自慰直播♥ (Sousou no Frieren) [Chinese]";
+    assert_eq!(catalog::short_title(en), "Choumei Elf to Deshi no Jii Life");
+    assert_eq!(catalog::zh_from_english(en).as_deref(), Some("長壽精靈和弟子的自慰直播♥"));
+    let ja = "[ミモネル] 長命エルフと弟子の自慰ライフ♥ (葬送のフリーレン) [中国翻訳]";
+    assert_eq!(catalog::short_title(ja), "長命エルフと弟子の自慰ライフ♥");
+    assert_eq!(catalog::zh_from_english("[Rocomani] Daisuki na Ryoubo-san [Chinese]"), None, "没有 | 就没有中文");
+    assert_eq!(catalog::zh_from_english("A | B [Chinese]"), None, "| 后面不是中文");
+}
+
+#[test]
+fn chinese_title_proposed_and_title_prefs_followed() {
+    let (_tmp, conn, item) = setup();
+    let body = r#"{"id": 481939, "tags": [], "title": {
+        "english": "[Mimonel] Choumei Elf to Deshi no Jii Life | 長壽精靈和弟子的自慰直播♥ (Sousou no Frieren) [Chinese]",
+        "japanese": "[ミモネル] 長命エルフと弟子の自慰ライフ♥ (葬送のフリーレン) [中国翻訳]",
+        "pretty": "Choumei Elf to Deshi no Jii Life"}}"#;
+    let p = fetch::propose(&conn, item, &fetch::parse_gallery(body).unwrap(), &FetchPrefs::default()).unwrap();
+    let zh = p.titles.iter().find(|t| t.lang == "zh").expect("中文从 | 后面拿");
+    assert_eq!(zh.fetched, "長壽精靈和弟子的自慰直播♥");
+    assert!(zh.checked);
+    fetch::auto_apply(&conn, &p).unwrap();
+
+    let shown = |conn: &rusqlite::Connection| -> String {
+        conn.query_row(&format!("SELECT {} FROM item i WHERE i.id = ?1", catalog::item_title_sql(conn)), [item], |r| r.get(0)).unwrap()
+    };
+    assert!(shown(&conn).starts_with("[Mimonel] Choumei Elf"), "默认：罗马字、完整");
+    let set = |json: &str| {
+        conn.execute("INSERT OR REPLACE INTO setting (key, value_json) VALUES ('names', ?1)", [json]).unwrap();
+    };
+    set(r#"{"order":["zh","ja","ja-Latn","en"],"titleLang":"ja","titleStyle":"short"}"#);
+    assert_eq!(shown(&conn), "長命エルフと弟子の自慰ライフ♥");
+    set(r#"{"order":["zh","ja","ja-Latn","en"],"titleLang":"zh","titleStyle":"full"}"#);
+    assert_eq!(shown(&conn), "長壽精靈和弟子的自慰直播♥");
+    set(r#"{"order":["zh","ja","ja-Latn","en"],"titleLang":"ja-Latn","titleStyle":"short"}"#);
+    assert_eq!(shown(&conn), "Choumei Elf to Deshi no Jii Life");
+    let ja = catalog::item_titles(&conn, item).unwrap().into_iter().find(|t| t.lang == "ja").unwrap();
+    assert_eq!(ja.short, "長命エルフと弟子の自慰ライフ♥", "详情页的行也有简短写法");
 }

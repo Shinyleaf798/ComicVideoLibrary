@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Pencil } from "lucide-react";
 import { api, errorText, type Entity, type FilterQuery, type Kind, type Title } from "../api";
-import { KINDS_FOR, KIND_LABEL, LANG_SHORT, displayName, secondaryName, useNameOrder } from "../names";
+import { KINDS_FOR, KIND_LABEL, LANG_SHORT, displayName, secondaryName, useNameOrder, useTitlePrefs } from "../names";
 import EditNamesDialog from "./EditNamesDialog";
 
 /**
@@ -30,6 +30,7 @@ export default function ItemNames(props: {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [order] = useNameOrder();
+  const [{ titleStyle }] = useTitlePrefs();
 
   const load = useCallback(() => {
     api.itemTitles(itemId).then(setTitles, (e: unknown) => setError(errorText(e)));
@@ -50,7 +51,7 @@ export default function ItemNames(props: {
           {shownTitles.map((t) => (
             <div key={t.lang} className="flex items-baseline gap-2">
               <span className="w-5 shrink-0 rounded bg-control text-center text-[11px] text-ink-dim">{LANG_SHORT[t.lang]}</span>
-              <span className="break-words">{t.value}</span>
+              <span className="break-words">{titleStyle === "short" && t.short ? t.short : t.value}</span>
               {t.isAuto && <span className="shrink-0 text-[11px] text-ink-dim">自动生成 · 可修改</span>}
             </div>
           ))}
@@ -95,25 +96,20 @@ export default function ItemNames(props: {
         </div>
       )}
 
-      {groups.length > 0 && (
+      {/* 选了标签才出现（平常不占位置） */}
+      {picked.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
-          <span className="text-ink-dim">
-            {picked.length === 0 ? "点标签可以选取，再一起搜索" : `已选 ${picked.length} 个条件`}
-          </span>
-          {picked.length > 0 && (
-            <>
-              <button type="button" onClick={() => setPicked([])} className="text-ink-dim underline hover:text-ink">
-                清除
-              </button>
-              <button
-                type="button"
-                onClick={() => onFilter({ kind, include: picked, exclude: [], mode: "all" })}
-                className="font-semibold text-accent hover:text-accent-hover"
-              >
-                同时搜索这 {picked.length} 个条件 →
-              </button>
-            </>
-          )}
+          <span className="text-ink-dim">已选 {picked.length} 个条件</span>
+          <button type="button" onClick={() => setPicked([])} className="text-ink-dim underline hover:text-ink">
+            清除
+          </button>
+          <button
+            type="button"
+            onClick={() => onFilter({ kind, include: picked, exclude: [], mode: "all" })}
+            className="font-semibold text-accent hover:text-accent-hover"
+          >
+            同时搜索这 {picked.length} 个条件 →
+          </button>
         </div>
       )}
 

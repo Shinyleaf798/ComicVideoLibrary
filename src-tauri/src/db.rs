@@ -17,6 +17,13 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // 简短标题（设置「标题样式：简短」时，列表的标题经过它）
+    conn.create_scalar_function(
+        "short_title",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|t| crate::catalog::short_title(&t))),
+    )?;
     Ok(conn)
 }
 
@@ -330,6 +337,30 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE source ADD COLUMN fetch_error TEXT;
     UPDATE source SET fetched_at = CAST(strftime('%s', 'now') AS INTEGER)
      WHERE item_id IN (SELECT item_id FROM item_title WHERE lang = 'ja');
+    "#,
+    // 9：标题的「完整写法」（网站上带括号的那种：[社团 (作者)] 标题 [中国翻訳] [DL版]），另外存一栏 full。
+    // 第 10 版改掉了这个做法，full 这一栏已经不用（SQLite 删栏位很麻烦，就留着）
+    r#"
+    ALTER TABLE item_title ADD COLUMN full TEXT;
+    "#,
+    // 10：标题直接用完整写法，不再拆成简短 + 完整（用户决定，2026-12-11）。
+    // 第 9 版存了完整写法的，换回 value；搜索键（value_norm）原本就包含完整写法，不用重算
+    r#"
+    UPDATE item_title SET value = full WHERE full IS NOT NULL AND trim(full) <> '';
+    UPDATE item_title SET full = NULL;
+    "#,
+    r#"
+    -- 11：作品顶部的标题：抓过资料的直接用网站上的第一个（英文大标题，存在 ja-Latn），
+    -- 不照「名称显示顺序」挑。title_lang 是 NULL 就照顺序
+    ALTER TABLE item ADD COLUMN title_lang TEXT;
+    UPDATE item SET title_lang = 'ja-Latn'
+     WHERE id IN (SELECT t.item_id FROM item_title t JOIN source s ON s.item_id = t.item_id
+                   WHERE t.lang = 'ja-Latn' AND t.is_auto = 0 AND s.fetched_at IS NOT NULL);
+    "#,
+    // 12：大标题改成照设置的「大标题语言」挑（names.titleLang，默认罗马字），不再每部各记一个；
+    // title_lang 这一栏就不用了（留着）
+    r#"
+    UPDATE item SET title_lang = NULL;
     "#,
 ];
 

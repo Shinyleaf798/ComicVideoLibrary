@@ -164,7 +164,7 @@ pub struct ItemPage {
 /// 共用的 SELECT：作品 + 漫画 / 视频专属字段 + 所在硬盘。
 /// 标题按「显示语言顺序」挑第一个有的，都没有就用文件名（catalog::title_sql）
 pub(crate) fn item_select(conn: &rusqlite::Connection) -> String {
-    ITEM_SELECT.replace("__TITLE__", &crate::catalog::title_sql(&crate::catalog::name_order(conn)))
+    ITEM_SELECT.replace("__TITLE__", &crate::catalog::item_title_sql(conn))
 }
 
 const ITEM_SELECT: &str = "
@@ -397,10 +397,11 @@ pub async fn set_rating(state: State<'_, AppState>, id: i64, rating: Option<i64>
 #[tauri::command]
 pub async fn show_in_folder(state: State<'_, AppState>, id: i64) -> AppResult<()> {
     let path = crate::protocol::item_path(&state, id)?.1;
-    // `explorer /select,<路径>`：路径要和 /select, 连在同一个参数里
-    let mut arg = std::ffi::OsString::from("/select,");
-    arg.push(&path);
-    std::process::Command::new("explorer").arg(arg).spawn()?;
+    // `explorer /select,"<路径>"`：路径有空格时，Rust 的 .arg() 会把整段包成 "/select,…"，
+    // explorer 不认得那种写法，就打开默认的「文档」。所以自己组：/select, 在引号外、路径在引号里，斜线一律用 \
+    use std::os::windows::process::CommandExt;
+    let path = path.to_string_lossy().replace('/', "\\");
+    std::process::Command::new("explorer").raw_arg(format!("/select,\"{path}\"")).spawn()?;
     Ok(())
 }
 
@@ -1119,4 +1120,46 @@ pub async fn merge_suggestions(state: State<'_, AppState>, scope: String) -> App
         .into_iter()
         .map(|(keep, merge, shared)| MergeSuggestion { keep, merge, shared })
         .collect())
+}
+
+// ---------------------------------------------------------------- 已移除的作品
+
+/// 「从库里移除」的作品（`hidden = 1`）+ 在哪里
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HiddenItem {
+    #[serde(flatten)]
+    summary: ItemSummary,
+    location: String,
+}
+
+/// 设置页「已移除的作品」：列出 `kind` 的全部已移除作品
+#[tauri::command]
+pub async fn list_hidden_items(state: State<'_, AppState>, kind: String) -> AppResult<Vec<HiddenItem>> {
+    let mounts = state.mounts();
+    let conn = state.conn()?;
+    let sel = item_select(&conn);
+    let mut stmt = conn.prepare(&format!("{sel} WHERE i.hidden = 1 AND i.kind = ?1 ORDER BY title COLLATE NOCASE"))?;
+    let summaries = stmt.query_map([&kind], |r| summary_from_row(r, &mounts))?.collect::<Result<Vec<_>, _>>()?;
+    let mut loc = conn.prepare("SELECT v.label || ' : /' || i.rel_path FROM item i JOIN volume v ON v.id = i.volume_id WHERE i.id = ?1")?;
+    summaries
+        .into_iter()
+        .map(|summary| {
+            let location = loc.query_row([summary.id], |r| r.get(0))?;
+            Ok(HiddenItem { summary, location })
+        })
+        .collect()
+}
+
+/// 把已移除的作品放回库里；回传恢复了几部
+#[tauri::command]
+pub async fn unhide_items(state: State<'_, AppState>, ids: Vec<i64>) -> AppResult<usize> {
+    let mut conn = state.conn()?;
+    let tx = conn.transaction()?;
+    let mut n = 0;
+    for id in ids {
+        n += tx.execute("UPDATE item SET hidden = 0 WHERE id = ?1 AND hidden = 1", [id])?;
+    }
+    tx.commit()?;
+    Ok(n)
 }
